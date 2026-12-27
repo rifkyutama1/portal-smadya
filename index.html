@@ -2015,7 +2015,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       let totalPairSiswa = 0;
       let filledPairSiswa = 0;
       myMapel.forEach(m => {
-        const siswaKelas = (db.users || []).filter(u => u.role === "siswa" && u.kelas_id === m.kelas_id);
+        const siswaKelas = (db.users || []).filter(u => u.role === "siswa" && kelasMapel(m).includes(u.kelas_id));
         totalPairSiswa += siswaKelas.length;
         siswaKelas.forEach(s => {
           if ((db.nilai_siswa || []).some(n => n.mapel_id === m.mapel_id && n.siswa_id === s.id_user)) {
@@ -2117,6 +2117,12 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         state.db = res.data;
         if (state.user) {
           const freshUser = (state.db.users || []).find(u => u.id_user === state.user.id_user);
+          if (freshUser && !isAktif(freshUser)) {
+            state.user = null;
+            storageRemove(STORAGE_KEY_USER);
+            render();
+            return showAlertModal("Akun Nonaktif", "Akun ini sedang dinonaktifkan oleh Admin.", "warning");
+          }
           if (freshUser) state.user = { ...state.user, ...freshUser };
         }
         render();
@@ -2125,6 +2131,9 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       }
     }
     function openMenu(menuId, autoLaunchExternal = true) {
+      if ((menuId === "lms" || menuId === "eperpus") && ["guru", "siswa"].includes(state.user?.role)) {
+        return showAlertModal(menuId === "lms" ? "LMS SMADYA" : "E-Perpus SMADYA", "Masih dalam Proses pengembangan", "info");
+      }
       stopCamera();
       state.activeMenu = menuId;
       if ((menuId === "cbt" || menuId === "lms" || menuId === "eperpus") && autoLaunchExternal) {
@@ -2153,6 +2162,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       }
       const res = await apiCall("login", { username, password }, { loadingText: "Memverifikasi akun..." });
       if (!res.ok) return showAlertModal("Login Gagal", res.message, "error");
+      if (!isAktif(res.user)) return showAlertModal("Login Gagal", "Akun ini sedang dinonaktifkan oleh Admin.", "error");
       state.user = res.user;
       state.activeMenu = "home";
       storageSet(STORAGE_KEY_USER, JSON.stringify(res.user));
@@ -2544,12 +2554,11 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
                 <div class="win-controls"><span class="win-ctrl">□</span></div>
               </div>
               <div class="p-3 space-y-1.5">
-                ${!myMapel.length ? `<div class="text-xs text-[#6B7075]">Belum ada mapel terdaftar.</div>` : myMapel.map(m => `
+                ${(db.jadwal || []).filter(j => j.jenis === "pelajaran" && myMapel.some(m => m.mapel_id === j.mapel_id)).sort(urutJadwal).map(j => `
                   <div class="bg-white border border-[#1E1F23] rounded px-2.5 py-1.5 flex items-center justify-between text-xs">
-                    <div><b>${escapeHtml(m.nama_mapel)}</b> <span class="text-[#6B7075]">(${escapeHtml(getKelasName(m.kelas_id))})</span></div>
-                    <span class="font-mono-retro text-[10px] font-bold">${escapeHtml(m.hari)} • Jam ${escapeHtml(m.jam_ke)}</span>
-                  </div>
-                `).join("")}
+                    <div><b>${escapeHtml(getMapelName(j.mapel_id))}</b> <span class="text-[#6B7075]">(${escapeHtml(getKelasName(j.kelas_id))})</span></div>
+                    <span class="font-mono-retro text-[10px] font-bold">${escapeHtml(j.hari)} • Jam ${escapeHtml(j.jam_ke || "-")}</span>
+                  </div>`).join("") || `<div class="text-xs text-[#6B7075]">Belum ada jadwal.</div>`}
               </div>
             </div>
           </div>
@@ -2957,7 +2966,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
             </div>
             <div><label class="text-xs font-bold block mb-1">Mata Pelajaran</label>
               <select id="jr-mapel" class="retro-select">
-                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${ex?.mapel_id === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} (${escapeHtml(getKelasName(m.kelas_id))})</option>`).join("")}
+                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${ex?.mapel_id === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)}</option>`).join("")}
               </select>
             </div>
           </div>
@@ -3012,18 +3021,28 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         list.map(j => [j.tanggal, getKelasName(j.kelas_id), getMapelName(j.mapel_id), j.jam_ke, j.materi_pokok, j.kegiatan, j.jumlah_hadir, j.jumlah_tidak_hadir, j.catatan]));
     }
 
+    function isAktif(u) { return String(u?.status || "aktif").trim().toLowerCase() !== "nonaktif"; }
+    function kelasMapel(m) {
+      const k = (state.db?.jadwal || []).filter(j => j.jenis === "pelajaran" && j.mapel_id === m.mapel_id).map(j => j.kelas_id);
+      return [...new Set([...k, ...String(m.kelas_id || "").split(",")].filter(Boolean))];
+    }
+    function pasanganMapel(list) { return list.flatMap(m => kelasMapel(m).map(k => ({ ...m, kelas_id: k }))); }
+    function hapusAbsenMapel(ids) {
+      if (!ids) return;
+      showConfirmModal("Hapus Absen Mapel", "Data absensi ini akan dihapus permanen. Lanjutkan?", async () => {
+        if (await kirim("delete_absensi_mapel", { ids: ids.split(",") })) { state.absenMapelDraft = {}; render(); }
+      }, "Hapus");
+    }
     function renderGuruAbsensiMapel() {
       const db = state.db;
       const myMapel = (db.mapel || []).filter(m => m.guru_id === state.user.id_user);
       const mapelList = myMapel.length ? myMapel : db.mapel || [];
       if (!state.absenMapelTanggal) state.absenMapelTanggal = todayISO();
-      if (!state.absenMapelId && mapelList[0]) {
-        state.absenMapelId = mapelList[0].mapel_id;
-        state.absenMapelKelas = mapelList[0].kelas_id;
-      }
-      const selectedMapel = mapelList.find(m => m.mapel_id === state.absenMapelId);
-      const kelasId = selectedMapel?.kelas_id || state.absenMapelKelas;
-      const siswa = (db.users || []).filter(u => u.role === "siswa" && u.kelas_id === kelasId);
+      const opsi = pasanganMapel(mapelList);
+      const pilih = opsi.find(m => m.mapel_id === state.absenMapelId && m.kelas_id === state.absenMapelKelas) || opsi[0];
+      state.absenMapelId = pilih?.mapel_id || ""; state.absenMapelKelas = pilih?.kelas_id || "";
+      const kelasId = state.absenMapelKelas;
+      const siswa = (db.users || []).filter(u => isAktif(u) && u.role === "siswa" && u.kelas_id === kelasId);
 
       const getDraft = sid => {
         const key = `${state.absenMapelTanggal}_${kelasId}_${state.absenMapelId}_${sid}`;
@@ -3050,8 +3069,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
               </div>
               <div class="sm:col-span-2">
                 <label class="text-xs font-bold block mb-1">Kelas & Mata Pelajaran</label>
-                <select class="retro-select text-xs" onchange="state.absenMapelId=this.value; render();">
-                  ${mapelList.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${state.absenMapelId === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} — Kelas ${escapeHtml(getKelasName(m.kelas_id))}</option>`).join("")}
+                <select class="retro-select text-xs" onchange="[state.absenMapelId, state.absenMapelKelas] = this.value.split('|'); render();">
+                  ${opsi.map(m => `<option value="${escapeHtml(m.mapel_id + "|" + m.kelas_id)}" ${state.absenMapelId === m.mapel_id && state.absenMapelKelas === m.kelas_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} — Kelas ${escapeHtml(getKelasName(m.kelas_id))}</option>`).join("")}
                 </select>
               </div>
             </div>
@@ -3065,6 +3084,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
 
             <div class="grid grid-cols-2 sm:flex sm:justify-end gap-2">
               <button type="button" onclick="markAllAbsenMapelHadir('${escapeAttr(kelasId)}')" class="retro-btn btn-sm btn-mint">Semua Hadir</button>
+              ${(() => { const ids = (db.absensi_mapel || []).filter(a => a.tanggal === state.absenMapelTanggal && a.kelas_id === kelasId && a.mapel_id === state.absenMapelId).map(a => a.absensi_id).join(",");
+                return ids ? `<button type="button" onclick="hapusAbsenMapel('${escapeAttr(ids)}')" class="retro-btn btn-sm btn-danger">Hapus Absensi Ini</button>` : ""; })()}
               <button type="button" onclick="saveAbsenMapelBatch('${escapeAttr(kelasId)}')" class="retro-btn btn-sm btn-coral">Simpan Absensi</button>
             </div>
 
@@ -3135,7 +3156,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
     }
 
     function markAllAbsenMapelHadir(kelasId) {
-      (state.db.users || []).filter(u => u.role === "siswa" && u.kelas_id === kelasId).forEach(s => {
+      (state.db.users || []).filter(u => isAktif(u) && u.role === "siswa" && u.kelas_id === kelasId).forEach(s => {
         const key = `${state.absenMapelTanggal}_${kelasId}_${state.absenMapelId}_${s.id_user}`;
         state.absenMapelDraft[key] = { status: "H", keterangan: "" };
       });
@@ -3143,7 +3164,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
     }
 
     async function saveAbsenMapelBatch(kelasId) {
-      const siswa = (state.db.users || []).filter(u => u.role === "siswa" && u.kelas_id === kelasId);
+      const siswa = (state.db.users || []).filter(u => isAktif(u) && u.role === "siswa" && u.kelas_id === kelasId);
       if (!siswa.length) return showAlertModal("Kosong", "Tidak ada siswa di kelas ini.", "warning");
       const items = siswa.map(s => {
         const key = `${state.absenMapelTanggal}_${kelasId}_${state.absenMapelId}_${s.id_user}`;
@@ -3166,12 +3187,10 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       const db = state.db;
       const myMapel = (db.mapel || []).filter(m => m.guru_id === state.user.id_user);
       const mapelList = myMapel.length ? myMapel : db.mapel || [];
-      if (!state.nilaiMapel && mapelList[0]) {
-        state.nilaiMapel = mapelList[0].mapel_id;
-        state.nilaiKelas = mapelList[0].kelas_id;
-      }
-      const selectedMapel = mapelList.find(m => m.mapel_id === state.nilaiMapel);
-      const kelasId = selectedMapel?.kelas_id || state.nilaiKelas;
+      const opsi = pasanganMapel(mapelList);
+      const pilih = opsi.find(m => m.mapel_id === state.nilaiMapel && m.kelas_id === state.nilaiKelas) || opsi[0];
+      state.nilaiMapel = pilih?.mapel_id || ""; state.nilaiKelas = pilih?.kelas_id || "";
+      const kelasId = state.nilaiKelas;
       const siswa = (db.users || []).filter(u => u.role === "siswa" && u.kelas_id === kelasId);
       const p = db.settings || {};
       const bh = p.bobot_harian ?? 40;
@@ -3218,8 +3237,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
               </div>
               <div class="sm:col-span-2">
                 <label class="text-xs font-bold block mb-1">Kelas & Mata Pelajaran</label>
-                <select class="retro-select text-xs" onchange="state.nilaiMapel=this.value; render();">
-                  ${mapelList.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${state.nilaiMapel === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} — Kelas ${escapeHtml(getKelasName(m.kelas_id))}</option>`).join("")}
+                <select class="retro-select text-xs" onchange="[state.nilaiMapel, state.nilaiKelas] = this.value.split('|'); render();">
+                  ${opsi.map(m => `<option value="${escapeHtml(m.mapel_id + "|" + m.kelas_id)}" ${state.nilaiMapel === m.mapel_id && state.nilaiKelas === m.kelas_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} — Kelas ${escapeHtml(getKelasName(m.kelas_id))}</option>`).join("")}
                 </select>
               </div>
             </div>
@@ -3443,7 +3462,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <select class="retro-select w-full sm:w-auto text-xs" onchange="state.modulFilterMapel=this.value; render();">
                 <option value="">Semua Mata Pelajaran</option>
-                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${state.modulFilterMapel === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)} (${escapeHtml(getKelasName(m.kelas_id))})</option>`).join("")}
+                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}" ${state.modulFilterMapel === m.mapel_id ? "selected" : ""}>${escapeHtml(m.nama_mapel)}</option>`).join("")}
               </select>
               <button type="button" onclick="openModulModal()" class="retro-btn btn-sm btn-coral w-full sm:w-auto">+ Tambah Modul / RPP</button>
             </div>
@@ -3526,7 +3545,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
             </div>
             <div><label class="text-xs font-bold block mb-1">Mata Pelajaran</label>
               <select id="md-mapel" class="retro-select">
-                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}">${escapeHtml(m.nama_mapel)} (${escapeHtml(getKelasName(m.kelas_id))})</option>`).join("")}
+                ${mapelOpts.map(m => `<option value="${escapeHtml(m.mapel_id)}">${escapeHtml(m.nama_mapel)}</option>`).join("")}
               </select>
             </div>
           </div>
@@ -4714,8 +4733,13 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
           ${(db.jurnal_guru || []).map(j => `<tr><td class="font-mono-retro">${formatTanggalID(j.tanggal)}</td><td>${escapeHtml(getUserName(j.guru_id))}</td><td>${escapeHtml(getKelasName(j.kelas_id))} / ${escapeHtml(getMapelName(j.mapel_id))}</td><td><b>${escapeHtml(j.materi_pokok)}</b></td><td class="font-mono-retro">${j.jumlah_hadir}/${j.jumlah_tidak_hadir}</td></tr>`).join("")}
         </tbody></table>`;
       } else if (state.adminMonTab === "absensi_mapel") {
-        body = `<table class="retro-table"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Kelas/Mapel</th><th>Status</th><th>Guru</th></tr></thead><tbody>
-          ${(db.absensi_mapel || []).map(a => `<tr><td class="font-mono-retro">${formatTanggalID(a.tanggal)}</td><td>${escapeHtml(getUserName(a.siswa_id))}</td><td>${escapeHtml(getKelasName(a.kelas_id))} / ${escapeHtml(getMapelName(a.mapel_id))}</td><td>${statusBadge(a.status)}</td><td>${escapeHtml(getUserName(a.guru_id))}</td></tr>`).join("")}
+        const fm = state.monMapel || "", fk = state.monKelas || "";
+        const rows = (db.absensi_mapel || []).filter(a => (!fm || a.mapel_id === fm) && (!fk || a.kelas_id === fk))
+          .sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)));
+        const pilihan = (key, semua, list, id, nama) => `<select class="retro-select text-xs" onchange="state.${key}=this.value; render();"><option value="">${semua}</option>${(list || []).map(x => `<option value="${escapeHtml(x[id])}" ${state[key] === x[id] ? "selected" : ""}>${escapeHtml(x[nama])}</option>`).join("")}</select>`;
+        body = `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">${pilihan("monMapel", "Semua Mapel", db.mapel, "mapel_id", "nama_mapel")}${pilihan("monKelas", "Semua Kelas", db.kelas, "kelas_id", "nama_kelas")}</div>
+          <table class="retro-table"><thead><tr><th>Tanggal</th><th>Siswa</th><th>Kelas/Mapel</th><th>Status</th><th>Guru</th><th>Aksi</th></tr></thead><tbody>
+          ${rows.map(a => `<tr><td class="font-mono-retro">${formatTanggalID(a.tanggal)}</td><td>${escapeHtml(getUserName(a.siswa_id))}</td><td>${escapeHtml(getKelasName(a.kelas_id))} / ${escapeHtml(getMapelName(a.mapel_id))}</td><td>${statusBadge(a.status)}</td><td>${escapeHtml(getUserName(a.guru_id))}</td><td><button type="button" class="retro-btn btn-sm btn-danger" onclick="hapusAbsenMapel('${escapeAttr(a.absensi_id)}')">Hapus</button></td></tr>`).join("") || `<tr><td colspan="6" class="text-center">Belum ada data.</td></tr>`}
         </tbody></table>`;
       } else if (state.adminMonTab === "absensi_harian") {
         body = `<table class="retro-table"><thead><tr><th>Tanggal</th><th>Jam</th><th>Siswa</th><th>Kelas</th><th>Status</th><th>Ket</th></tr></thead><tbody>
@@ -5163,14 +5187,13 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
               <div class="mobile-scroll-hint">← Geser tabel ke samping →</div>
               <div class="retro-table-wrap">
                 <table class="retro-table">
-                  <thead><tr><th>Kode</th><th>Mata Pelajaran</th><th>Kelas</th><th>Guru Pengampu</th><th>Jadwal</th><th>Aksi</th></tr></thead>
+                  <thead><tr><th>Kode</th><th>Mata Pelajaran</th><th>Guru Pengampu</th><th>Kelas Diampu</th><th>Aksi</th></tr></thead>
                   <tbody>
                     ${(db.mapel || []).map(m => `<tr>
                       <td class="font-mono-retro font-bold">${escapeHtml(m.kode_mapel)}</td>
                       <td class="font-bold">${escapeHtml(m.nama_mapel)}</td>
-                      <td>${escapeHtml(getKelasName(m.kelas_id))}</td>
                       <td>${escapeHtml(getUserName(m.guru_id))}</td>
-                      <td class="font-mono-retro text-xs">${escapeHtml(m.hari)} • Jam ${escapeHtml(m.jam_ke)}</td>
+                      <td>${escapeHtml(kelasMapel(m).map(getKelasName).join(", ") || "-")}</td>
                       <td class="whitespace-nowrap">
                         <div class="flex gap-1">
                           <button type="button" onclick="openMapelModal('${escapeAttr(m.mapel_id)}')" class="retro-btn btn-sm btn-amber">Edit</button>
@@ -5323,21 +5346,13 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
             <div><label class="text-xs font-bold block mb-1">Kode</label><input id="mp-kode" type="text" class="retro-input" value="${escapeHtml(ex?.kode_mapel || "")}" required /></div>
             <div><label class="text-xs font-bold block mb-1">Nama Mapel</label><input id="mp-nama" type="text" class="retro-input" value="${escapeHtml(ex?.nama_mapel || "")}" required /></div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div><label class="text-xs font-bold block mb-1">Kelas</label>
-              <select id="mp-kelas" class="retro-select">
-                ${(db.kelas || []).map(k => `<option value="${escapeHtml(k.kelas_id)}" ${ex?.kelas_id === k.kelas_id ? "selected" : ""}>${escapeHtml(k.nama_kelas)}</option>`).join("")}
-              </select>
-            </div>
-            <div><label class="text-xs font-bold block mb-1">Guru Pengampu</label>
+          <div><label class="text-xs font-bold block mb-1">Guru Pengampu</label>
               <select id="mp-guru" class="retro-select">
                 ${gurus.map(g => `<option value="${escapeHtml(g.id_user)}" ${ex?.guru_id === g.id_user ? "selected" : ""}>${escapeHtml(g.nama_lengkap)}</option>`).join("")}
               </select>
             </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div><label class="text-xs font-bold block mb-1">Hari</label><input id="mp-hari" type="text" class="retro-input" value="${escapeHtml(ex?.hari || "Senin")}" /></div>
-            <div><label class="text-xs font-bold block mb-1">Jam Ke-</label><input id="mp-jam" type="text" class="retro-input" value="${escapeHtml(ex?.jam_ke || "1-2")}" /></div>
+          <div><label class="text-xs font-bold block mb-1">Kelas yang Diampu</label>
+            <div class="flex flex-wrap gap-3">${(db.kelas || []).map(k => `<label class="text-xs font-bold"><input type="checkbox" class="mp-kelas" value="${escapeHtml(k.kelas_id)}" ${String(ex?.kelas_id || "").split(",").includes(k.kelas_id) ? "checked" : ""}> ${escapeHtml(k.nama_kelas)}</label>`).join("")}</div>
           </div>
           <div class="flex justify-end gap-2">
             <button type="button" class="retro-btn" onclick="closeModal()">Batal</button>
@@ -5347,16 +5362,20 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       `, "max-w-md");
     }
 
+    function alertKelasKosong() {
+      const el = document.querySelector(".mp-kelas");
+      if (el) { el.setCustomValidity("Pilih minimal satu kelas"); el.reportValidity(); el.onchange = () => el.setCustomValidity(""); }
+    }
     async function submitMapelForm(e, id) {
       e.preventDefault();
+      const kelasDipilih = [...document.querySelectorAll(".mp-kelas:checked")].map(x => x.value).join(",");
+      if (!kelasDipilih) return alertKelasKosong();
       await apiCall("save_mapel", {
         mapel_id: id || "",
         kode_mapel: document.getElementById("mp-kode").value.trim(),
         nama_mapel: document.getElementById("mp-nama").value.trim(),
-        kelas_id: document.getElementById("mp-kelas").value,
         guru_id: document.getElementById("mp-guru").value,
-        hari: document.getElementById("mp-hari").value.trim(),
-        jam_ke: document.getElementById("mp-jam").value.trim()
+        kelas_id: kelasDipilih
       });
       closeModal();
       await loadBootstrap(true);
@@ -5739,26 +5758,31 @@ function isolatePortal() {
 
   /* 5. Jadwal pelajaran & kegiatan */
   const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  function urutJadwal(a, b) {
+    const hari = j => HARI.indexOf(String(j.hari).trim());
+    const jam = j => j.jam_mulai ? String(j.jam_mulai).padStart(5, "0") : "99:99";
+    return hari(a) - hari(b) || jam(a).localeCompare(jam(b)) || (parseInt(a.jam_ke) || 99) - (parseInt(b.jam_ke) || 99);
+  }
   function renderJadwal() {
     const db = state.db, u = state.user, adm = u.role === "admin", all = db.jadwal || [];
     const hapus = j => adm ? `<td><button class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>` : "";
     const aksi = adm ? ["Aksi"] : [];
     const pel = all.filter(j => j.jenis === "pelajaran")
       .filter(j => adm || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
-      .sort((a, b) => HARI.indexOf(a.hari) - HARI.indexOf(b.hari) || String(a.jam_mulai).localeCompare(b.jam_mulai))
-      .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_mulai)}–${E(j.jam_selesai)}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`).join("");
+      .sort(urutJadwal)
+      .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_ke || "-")}</td><td>${j.jam_mulai ? `${E(j.jam_mulai)}–${E(j.jam_selesai)}` : "-"}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`).join("");
     const keg = all.filter(j => j.jenis === "kegiatan").sort((a, b) => String(a.tanggal).localeCompare(b.tanggal))
       .map(j => `<tr><td>${formatTanggalID(String(j.tanggal).slice(0, 10))}</td><td>${E(j.judul)}</td><td>${E(j.keterangan)}</td>${hapus(j)}</tr>`).join("");
     const opt = (list, id, nm) => (list || []).map(x => `<option value="${E(x[id])}">${E(x[nm])}</option>`).join("");
-    const form = !adm ? "" : win("Tambah Jadwal Pelajaran", `<div class="grid grid-cols-2 gap-2"><select id="jd-hari" class="retro-select">${HARI.map(h => `<option>${h}</option>`).join("")}</select><select id="jd-kelas" class="retro-select">${opt(db.kelas, "kelas_id", "nama_kelas")}</select><input id="jd-mulai" type="time" class="retro-input"><input id="jd-selesai" type="time" class="retro-input"><select id="jd-mapel" class="retro-select">${opt(db.mapel, "mapel_id", "nama_mapel")}</select><button class="retro-btn btn-coral" onclick="simpanJadwal('pelajaran')">Tambah</button></div>`)
+    const form = !adm ? "" : win("Tambah Jadwal Pelajaran", `<div class="grid grid-cols-2 gap-2"><select id="jd-hari" class="retro-select">${HARI.map(h => `<option>${h}</option>`).join("")}</select><select id="jd-kelas" class="retro-select">${opt(db.kelas, "kelas_id", "nama_kelas")}</select><input id="jd-jam" class="retro-input" placeholder="Jam ke, mis. 1-2"><input id="jd-mulai" type="time" class="retro-input"><input id="jd-selesai" type="time" class="retro-input"><select id="jd-mapel" class="retro-select">${opt(db.mapel, "mapel_id", "nama_mapel")}</select><button class="retro-btn btn-coral" onclick="simpanJadwal('pelajaran')">Tambah</button></div>`)
       + win("Tambah Jadwal Kegiatan", `<input id="jk-judul" class="retro-input" placeholder="Nama kegiatan, mis. Muludan"><input id="jk-tgl" type="date" class="retro-input"><input id="jk-ket" class="retro-input" placeholder="Tempat / keterangan"><button class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button>`);
-    return win("Jadwal Pembelajaran", tabel(["Hari", "Jam", "Kelas", "Mapel", ...aksi], pel)) + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg)) + form;
+    return win("Jadwal Pembelajaran", tabel(["Hari", "Jam Ke", "Waktu", "Kelas", "Mapel", ...aksi], pel)) + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg)) + form;
   }
   function simpanJadwal(jenis) {
     const p = jenis === "pelajaran"
-      ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
+      ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_ke: val("jd-jam"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
       : { jenis, judul: val("jk-judul"), tanggal: val("jk-tgl"), keterangan: val("jk-ket") };
-    if (jenis === "pelajaran" ? !(p.kelas_id && p.mapel_id && p.jam_mulai && p.jam_selesai > p.jam_mulai) : !(p.judul && p.tanggal)) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
+    if (jenis === "pelajaran" ? !(p.kelas_id && p.mapel_id && p.jam_ke && (!p.jam_mulai && !p.jam_selesai || p.jam_selesai > p.jam_mulai)) : !(p.judul && p.tanggal)) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
     kirim("save_jadwal", p);
   }
   function hapusJadwal(id) { showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus"); }
@@ -5795,6 +5819,7 @@ function isolatePortal() {
     if (action === "reset_password" || action === "change_password") { const u = db.users.find(x => x.id_user === (p.id_user || state.user.id_user)); if (action === "change_password" && u.password !== p.lama) return { ok: false, message: "Password lama salah." }; u.password = p.password || p.baru; return ok("Password diperbarui."); }
     if (action === "save_jadwal") { db.jadwal.push({ ...p, jadwal_id: uid("JD") }); return ok("Jadwal ditambahkan."); }
     if (action === "delete_jadwal") { db.jadwal = db.jadwal.filter(j => j.jadwal_id !== p.jadwal_id); return ok("Jadwal dihapus."); }
+    if (action === "delete_absensi_mapel") { db.absensi_mapel = db.absensi_mapel.filter(a => !p.ids.includes(a.absensi_id)); return ok("Absen mapel dihapus."); }
     return apiLama(action, p);
   };
   </script>
