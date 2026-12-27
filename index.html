@@ -5780,7 +5780,7 @@ function isolatePortal() {
   }
   function renderJadwal() {
     const db = state.db, u = state.user, adm = u.role === "admin", all = db.jadwal || [];
-    const hapus = j => adm ? `<td><button class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>` : "";
+    const hapus = j => adm ? `<td class="whitespace-nowrap"><button class="retro-btn btn-sm btn-amber" onclick="editJadwal('${escapeAttr(j.jadwal_id)}')">Edit</button> <button class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>` : "";
     const aksi = adm ? ["Aksi"] : [];
     const pel = all.filter(j => j.jenis === "pelajaran")
       .filter(j => adm || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
@@ -5793,11 +5793,29 @@ function isolatePortal() {
       + win("Tambah Jadwal Kegiatan", `<input id="jk-judul" class="retro-input" placeholder="Nama kegiatan, mis. Muludan"><input id="jk-tgl" type="date" class="retro-input"><input id="jk-ket" class="retro-input" placeholder="Tempat / keterangan"><button class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button>`);
     return win("Jadwal Pembelajaran", tabel(["Hari", "Jam Ke", "Waktu", "Kelas", "Mapel", ...aksi], pel)) + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg)) + form;
   }
+  function editJadwal(id) {
+    const j = (state.db.jadwal || []).find(x => x.jadwal_id === id);
+    if (!j) return;
+    render(); // kosongkan form dari edit sebelumnya
+    const isi = j.jenis === "pelajaran"
+      ? { "jd-hari": j.hari, "jd-kelas": j.kelas_id, "jd-mapel": j.mapel_id, "jd-jam": j.jam_ke, "jd-mulai": j.jam_mulai, "jd-selesai": j.jam_selesai }
+      : { "jk-judul": j.judul, "jk-tgl": String(j.tanggal).slice(0, 10), "jk-ket": j.keterangan };
+    Object.entries(isi).forEach(([k, v]) => {
+      const el = document.getElementById(k);
+      el.value = el.type === "time" && v ? String(v).padStart(5, "0") : v || "";
+    });
+    const tombol = document.querySelector(`[onclick="simpanJadwal('${j.jenis}')"]`);
+    tombol.textContent = "Simpan Perubahan";
+    tombol.dataset.edit = id;
+    tombol.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
   function simpanJadwal(jenis) {
     const p = jenis === "pelajaran"
       ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_ke: val("jd-jam"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
       : { jenis, judul: val("jk-judul"), tanggal: val("jk-tgl"), keterangan: val("jk-ket") };
     if (jenis === "pelajaran" ? !(p.kelas_id && p.mapel_id && p.jam_ke && (!p.jam_mulai && !p.jam_selesai || p.jam_selesai > p.jam_mulai)) : !(p.judul && p.tanggal)) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
+    const edit = document.querySelector(`[onclick="simpanJadwal('${jenis}')"]`)?.dataset.edit;
+    if (edit) p.jadwal_id = edit;
     kirim("save_jadwal", p);
   }
   function hapusJadwal(id) { showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus"); }
@@ -5832,7 +5850,7 @@ function isolatePortal() {
     if (action === "delete_absensi") { const [t, k] = p.jenis === "guru" ? ["absensi_guru", "absen_guru_id"] : ["absensi_harian", "harian_id"]; db[t] = db[t].filter(a => a[k] !== p.id); return ok("Absensi dihapus."); }
     if (action === "import_users") { const ada = new Set(db.users.map(u => u.username.toLowerCase())); let n = 0; p.rows.forEach(r => { const k = r.username.toLowerCase(); if (ada.has(k)) return; ada.add(k); db.users.push({ ...r, id_user: uid("USR"), status: "aktif" }); n++; }); return ok(`${n} akun ditambahkan, ${p.rows.length - n} username dobel dilewati.`); }
     if (action === "reset_password" || action === "change_password") { const u = db.users.find(x => x.id_user === (p.id_user || state.user.id_user)); if (action === "change_password" && u.password !== p.lama) return { ok: false, message: "Password lama salah." }; u.password = p.password || p.baru; return ok("Password diperbarui."); }
-    if (action === "save_jadwal") { db.jadwal.push({ ...p, jadwal_id: uid("JD") }); return ok("Jadwal ditambahkan."); }
+    if (action === "save_jadwal") { const lama = db.jadwal.find(j => j.jadwal_id === p.jadwal_id); if (lama) Object.assign(lama, p); else db.jadwal.push({ ...p, jadwal_id: uid("JD") }); return ok("Jadwal disimpan."); }
     if (action === "delete_jadwal") { db.jadwal = db.jadwal.filter(j => j.jadwal_id !== p.jadwal_id); return ok("Jadwal dihapus."); }
     if (action === "delete_absensi_mapel") { db.absensi_mapel = db.absensi_mapel.filter(a => !p.ids.includes(a.absensi_id)); return ok("Absen mapel dihapus."); }
     return apiLama(action, p);
