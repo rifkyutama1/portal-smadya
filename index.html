@@ -1199,7 +1199,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       if (!opts.silent) showLoading(opts.loadingText || "Menyinkronkan data...");
       try {
         if (IS_PREVIEW) {
-          await new Promise(r => setTimeout(r, 120));
+          await new Promise(r => setTimeout(r, 0));
           const res = handlePreviewAPI(action, payload);
           if (!opts.silent) hideLoading();
           return res;
@@ -2071,6 +2071,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
           { id: "modul", label: "Modul/RPP", icon: "documents", tb: "tb-amber" },
           { id: "dokumentasi", label: "Dokumentasi", icon: "photo", tb: "tb-rose" },
           { id: "sk_saya", label: "SK & Tugas", icon: "sk", tb: "tb-rose" },
+          { id: "jadwal", label: "Jadwal", icon: "notes", tb: "tb-teal" }, { id: "akun", label: "Akun", icon: "settings", tb: "tb-blue" },
           { id: "cbt", label: "CBT SMADYA", icon: "cbt", tb: "tb-mint", isExternal: true },
           { id: "lms", label: "LMS SMADYA", icon: "lms", tb: "tb-blue", isExternal: true },
           { id: "eperpus", label: "E-Perpus", icon: "eperpus", tb: "tb-amber", isExternal: true }
@@ -2083,6 +2084,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
           { id: "nilai_saya", label: "Rekap Nilai", icon: "computer", tb: "tb-mint" },
           { id: "info_bantuan", label: "Info Bantuan", icon: "info", tb: "tb-rose" },
           { id: "pas_foto", label: "Pas Foto", icon: "photo", tb: "tb-amber" },
+          { id: "jadwal", label: "Jadwal", icon: "notes", tb: "tb-teal" }, { id: "akun", label: "Akun", icon: "settings", tb: "tb-blue" },
           { id: "cbt", label: "CBT SMADYA", icon: "cbt", tb: "tb-mint", isExternal: true },
           { id: "lms", label: "LMS SMADYA", icon: "lms", tb: "tb-blue", isExternal: true },
           { id: "eperpus", label: "E-Perpus", icon: "eperpus", tb: "tb-amber", isExternal: true }
@@ -2096,7 +2098,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         { id: "admin_bantuan", label: "Info Bantuan", icon: "info", tb: "tb-rose" },
         { id: "users", label: "Pengguna", icon: "users", tb: "tb-amber" },
         { id: "master", label: "Master Data", icon: "settings", tb: "tb-blue" },
-        { id: "cbt", label: "CBT SMADYA", icon: "cbt", tb: "tb-mint", isExternal: true },
+        { id: "jadwal", label: "Jadwal", icon: "notes", tb: "tb-teal" }, { id: "akun", label: "Akun", icon: "settings", tb: "tb-blue" },
+          { id: "cbt", label: "CBT SMADYA", icon: "cbt", tb: "tb-mint", isExternal: true },
         { id: "lms", label: "LMS SMADYA", icon: "lms", tb: "tb-blue", isExternal: true },
         { id: "eperpus", label: "E-Perpus", icon: "eperpus", tb: "tb-amber", isExternal: true }
       ];
@@ -2427,6 +2430,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       if (m === "cbt" || m === "lms" || m === "eperpus") return renderExternalPortalView(m);
 
       const role = state.user?.role;
+      if (m === "jadwal") return renderJadwal();
+      if (m === "akun") return renderAkun();
       if (role === "guru") {
         if (m === "absensi_guru") return renderGuruAbsensi();
         if (m === "jurnal") return renderGuruJurnal();
@@ -2444,9 +2449,9 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         if (m === "pas_foto") return renderSiswaPasFoto();
         return renderSiswaHome();
       }
-      if (m === "admin_absen_guru") return renderAdminAbsenGuru();
+      if (m === "admin_absen_guru") return renderAdminAbsenGuru() + panelHapusAbsen();
       if (m === "admin_sk_guru") return renderAdminSKGuru();
-      if (m === "monitoring") return renderAdminMonitoring();
+      if (m === "monitoring") return renderAdminMonitoring() + panelHapusAbsen();
       if (m === "admin_bantuan") return renderAdminBantuan();
       if (m === "users") return renderAdminUsers();
       if (m === "master") return renderAdminMaster();
@@ -4925,6 +4930,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       const q = String(state.adminUserSearch || "").toLowerCase();
       const list = (db.users || [])
         .filter(u => !state.adminUserRole || u.role === state.adminUserRole)
+        .filter(u => !state.adminUserKelas || (u.role === "siswa" && u.kelas_id === state.adminUserKelas))
         .filter(u => !q || u.nama_lengkap.toLowerCase().includes(q) || u.username.toLowerCase().includes(q));
 
       return `
@@ -4947,7 +4953,12 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
                   <option value="siswa" ${state.adminUserRole === "siswa" ? "selected" : ""}>Siswa</option>
                 </select>
               </div>
-              <button type="button" onclick="openUserModal()" class="retro-btn btn-sm btn-coral w-full sm:w-auto">+ Tambah Akun</button>
+              <div class="flex flex-wrap gap-2">
+                <select class="retro-select text-xs" onchange="state.adminUserKelas=this.value; render();"><option value="">Semua Kelas</option>${(db.kelas || []).map(k => `<option value="${escapeHtml(k.kelas_id)}" ${state.adminUserKelas === k.kelas_id ? "selected" : ""}>${escapeHtml(k.nama_kelas)}</option>`).join("")}</select>
+                <button type="button" onclick="unduhTemplate()" class="retro-btn btn-sm btn-teal">Template CSV</button>
+                <label class="retro-btn btn-sm btn-amber">Upload CSV<input type="file" accept=".csv" class="hidden" onchange="imporAkun(this)"></label>
+                <button type="button" onclick="openUserModal()" class="retro-btn btn-sm btn-coral">+ Tambah Akun</button>
+              </div>
             </div>
 
             <!-- Tampilan Kartu Pengguna di HP -->
@@ -4969,6 +4980,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
                     ${gt ? `<div class="bg-[#F4EFE6] border border-[#1E1F23] rounded px-2 py-1 text-[10.5px] font-mono-retro font-bold">${gt.hariKerja ? `${gt.hariKerja} hr/mgg • ` : ""}Abs ${gt.targetAbsen}/bln • Pert ${gt.targetPert}/mpl${!gt.isCustomAbsen && !gt.isCustomPert ? " (Default)" : ""}</div>` : ""}
                     <div class="flex flex-wrap gap-1.5 pt-1">
                       ${u.role === "guru" ? `<button type="button" onclick="openGuruTargetModal('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-teal flex-1">Target</button>` : ""}
+                      <button type="button" onclick="resetPassword('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm bg-white">Reset PW</button>
                       <button type="button" onclick="openUserModal('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-amber flex-1">Edit</button>
                       ${u.id_user !== state.user.id_user ? `<button type="button" onclick="confirmDeleteUser('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-danger flex-1">Hapus</button>` : ""}
                     </div>
@@ -4996,7 +5008,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
                       <td class="whitespace-nowrap">
                         <div class="flex gap-1">
                           ${u.role === "guru" ? `<button type="button" onclick="openGuruTargetModal('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-teal">Target</button>` : ""}
-                          <button type="button" onclick="openUserModal('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-amber">Edit</button>
+                          <button type="button" onclick="resetPassword('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm bg-white">Reset PW</button>
+                      <button type="button" onclick="openUserModal('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-amber">Edit</button>
                           ${u.id_user !== state.user.id_user ? `<button type="button" onclick="confirmDeleteUser('${escapeAttr(u.id_user)}')" class="retro-btn btn-sm btn-danger">Hapus</button>` : ""}
                         </div>
                       </td>
@@ -5204,7 +5217,8 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 md:col-span-2">
                   <div><label class="text-xs font-bold block mb-1">Latitude Sekolah</label><input id="st-lat" type="number" step="any" class="retro-input" value="${p.sekolah_lat ?? -6.914744}" /></div>
                   <div><label class="text-xs font-bold block mb-1">Longitude Sekolah</label><input id="st-lng" type="number" step="any" class="retro-input" value="${p.sekolah_lng ?? 107.60981}" /></div>
-                  <div><label class="text-xs font-bold block mb-1">Radius GPS (meter)</label><input id="st-rad" type="number" min="10" class="retro-input" value="${p.radius_meter ?? 150}" /></div>
+                  <div><label class="text-xs font-bold block mb-1">Radius Siswa (m)</label><input id="st-rad-siswa" type="number" min="10" class="retro-input" value="${p.radius_siswa_meter ?? 15}" /></div>
+                  <div><label class="text-xs font-bold block mb-1">Radius Guru (m)</label><input id="st-rad" type="number" min="10" class="retro-input" value="${p.radius_meter ?? 150}" /></div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 md:col-span-2">
                   <div><label class="text-xs font-bold block mb-1">Default Absen Guru/bln</label><input id="st-ta-guru" type="number" min="1" class="retro-input" value="${p.target_absen_guru ?? 20}" /></div>
@@ -5406,6 +5420,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         jam_pulang_guru: document.getElementById("st-jp").value,
         sekolah_lat: Number(document.getElementById("st-lat").value || -6.914744),
         sekolah_lng: Number(document.getElementById("st-lng").value || 107.60981),
+        radius_siswa_meter: Number(document.getElementById("st-rad-siswa").value || 15),
         radius_meter: Number(document.getElementById("st-rad").value || 150),
         target_absen_guru: Number(document.getElementById("st-ta-guru").value || 20),
         target_pertemuan: Number(document.getElementById("st-t-pert").value || 16),
@@ -5634,5 +5649,154 @@ function isolatePortal() {
     }
   </script>
 <script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js'));</script>
+  <script>
+  /* ===== FITUR TAMBAHAN: hapus absensi, impor akun, password, GPS siswa, jadwal, mode ringan ===== */
+  const E = v => escapeHtml(v ?? "");
+  const val = id => (document.getElementById(id)?.value || "").trim();
+  const win = (title, body) => `<div class="retro-window mt-4"><div class="retro-titlebar tb-blue"><span>${title}</span></div><div class="p-3 space-y-3">${body}</div></div>`;
+  const tabel = (head, rows) => `<div class="retro-table-wrap"><table class="retro-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${head.length}" class="text-center">Belum ada data.</td></tr>`}</tbody></table></div>`;
+  async function kirim(action, payload) {
+    const r = await apiCall(action, payload);
+    if (!r.ok) { showAlertModal("Gagal", r.message, "error"); return false; }
+    await loadBootstrap(true); showAlertModal("Berhasil", r.message, "success"); return true;
+  }
+
+  /* 1. Hapus absensi (admin) */
+  function panelHapusAbsen() {
+    const jenis = state.hapusJenis || "siswa", tgl = state.hapusTgl || todayISO(), g = jenis === "guru";
+    const rows = (state.db[g ? "absensi_guru" : "absensi_harian"] || []).filter(a => String(a.tanggal).slice(0, 10) === tgl)
+      .map(a => `<tr><td>${E(getUserName(g ? a.guru_id : a.siswa_id))}</td><td>${E(a.status)}</td><td><button class="retro-btn btn-sm btn-danger" onclick="hapusAbsen('${jenis}','${escapeAttr(g ? a.absen_guru_id : a.harian_id)}')">Hapus</button></td></tr>`).join("");
+    return win("Hapus Absensi (Admin)", `<div class="flex gap-2"><select class="retro-select" onchange="state.hapusJenis=this.value;render()"><option value="siswa">Siswa</option><option value="guru" ${g ? "selected" : ""}>Guru</option></select><input type="date" class="retro-input" value="${tgl}" onchange="state.hapusTgl=this.value;render()"></div>${tabel(["Nama", "Status", "Aksi"], rows)}`);
+  }
+  function hapusAbsen(jenis, id) {
+    showConfirmModal("Hapus Absensi", "Data absensi ini akan dihapus permanen. Lanjutkan?", () => kirim("delete_absensi", { jenis, id }), "Hapus");
+  }
+
+  /* 2. Template + impor akun */
+  const KOLOM = ["role", "nama_lengkap", "username", "password", "nip_nisn", "kelas"];
+  function unduhTemplate() {
+    downloadCSV("template_akun.csv", KOLOM, [["siswa", "Contoh Siswa", "siswa001", "rahasia123", "0012345678", state.db.kelas?.[0]?.nama_kelas || "X-1"], ["guru", "Contoh Guru", "guru001", "rahasia123", "198001012010011001", ""]]);
+  }
+  function parseCSV(t) {
+    t = t.replace(/^\uFEFF/, "").replace(/^sep=.*\r?\n/i, "");
+    const first = t.split("\n")[0], d = first.split(";").length > first.split(",").length ? ";" : ",";
+    const out = []; let row = [], c = "", q = false;
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (q) { if (ch !== '"') c += ch; else if (t[i + 1] === '"') { c += '"'; i++; } else q = false; }
+      else if (ch === '"') q = true;
+      else if (ch === d) { row.push(c); c = ""; }
+      else if (ch === "\n") { row.push(c); out.push(row); row = []; c = ""; }
+      else if (ch !== "\r") c += ch;
+    }
+    row.push(c); out.push(row);
+    return out.filter(r => r.some(x => x.trim()));
+  }
+  async function imporAkun(input) {
+    const file = input.files[0]; if (!file) return;
+    const [head, ...data] = parseCSV(await file.text()); input.value = "";
+    const h = (head || []).map(x => x.trim().toLowerCase());
+    if (!KOLOM.every(k => h.includes(k))) return showAlertModal("Format Salah", "Gunakan template CSV yang disediakan.", "warning");
+    const rows = [], salah = [];
+    data.forEach((r, i) => {
+      const o = Object.fromEntries(KOLOM.map(k => [k, (r[h.indexOf(k)] || "").trim()]));
+      o.role = o.role.toLowerCase();
+      const kls = (state.db.kelas || []).find(k => String(k.nama_kelas).toLowerCase() === o.kelas.toLowerCase());
+      o.kelas_id = o.role === "siswa" ? (kls?.kelas_id || "") : "";
+      if (!["guru", "siswa"].includes(o.role) || !o.nama_lengkap || !o.username || o.password.length < 6 || (o.role === "siswa" && !kls)) salah.push(i + 2);
+      else rows.push(o);
+    });
+    if (salah.length) return showAlertModal("Periksa File", `Baris bermasalah: ${salah.join(", ")}. Cek role, nama, username, password (min. 6) dan nama kelas. Tidak ada akun yang diimpor.`, "warning");
+    showConfirmModal("Impor Akun", `Tambahkan ${rows.length} akun?`, () => kirim("import_users", { rows }), "Impor");
+  }
+
+  /* 3. Password */
+  function resetPassword(id) {
+    showCustomModal("Reset Password", "tb-amber", `<div class="space-y-3"><input id="rp-new" class="retro-input" placeholder="Password baru (min. 6)"><button class="retro-btn btn-coral" onclick="simpanReset('${escapeAttr(id)}')">Reset</button></div>`);
+  }
+  async function simpanReset(id) {
+    const password = val("rp-new");
+    if (password.length < 6) return alert("Password minimal 6 karakter.");
+    if (await kirim("reset_password", { id_user: id, password })) closeModal();
+  }
+  async function gantiPassword() {
+    const lama = val("pw-lama"), baru = val("pw-baru");
+    if (!lama || baru.length < 6 || baru !== val("pw-ulang")) return showAlertModal("Periksa Isian", "Password baru minimal 6 karakter dan harus sama dengan ulangannya.", "warning");
+    await kirim("change_password", { lama, baru });
+  }
+
+  /* 6. Mode ringan */
+  const style = document.createElement("style");
+  style.textContent = ".ringan *, .ringan *::before, .ringan *::after{animation:none!important;transition:none!important;box-shadow:none!important;scroll-behavior:auto!important}";
+  document.head.appendChild(style);
+  document.documentElement.classList.toggle("ringan", storageGet("mode_ringan") !== "0");
+  function setRingan(on) { storageSet("mode_ringan", on ? "1" : "0"); document.documentElement.classList.toggle("ringan", on); }
+
+  function renderAkun() {
+    const pw = state.user.role === "admin" ? "" : win("Ganti Password", `<input id="pw-lama" type="password" class="retro-input" placeholder="Password lama"><input id="pw-baru" type="password" class="retro-input" placeholder="Password baru (min. 6)"><input id="pw-ulang" type="password" class="retro-input" placeholder="Ulangi password baru"><button class="retro-btn btn-coral" onclick="gantiPassword()">Simpan</button><div class="text-xs">Lupa password? Hubungi Admin untuk reset.</div>`);
+    return pw + win("Tampilan", `<label class="text-sm font-bold flex gap-2"><input type="checkbox" ${storageGet("mode_ringan") !== "0" ? "checked" : ""} onchange="setRingan(this.checked)"> Mode ringan (tanpa animasi & bayangan)</label>`);
+  }
+
+  /* 5. Jadwal pelajaran & kegiatan */
+  const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  function renderJadwal() {
+    const db = state.db, u = state.user, adm = u.role === "admin", all = db.jadwal || [];
+    const hapus = j => adm ? `<td><button class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>` : "";
+    const aksi = adm ? ["Aksi"] : [];
+    const pel = all.filter(j => j.jenis === "pelajaran")
+      .filter(j => adm || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
+      .sort((a, b) => HARI.indexOf(a.hari) - HARI.indexOf(b.hari) || String(a.jam_mulai).localeCompare(b.jam_mulai))
+      .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_mulai)}–${E(j.jam_selesai)}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`).join("");
+    const keg = all.filter(j => j.jenis === "kegiatan").sort((a, b) => String(a.tanggal).localeCompare(b.tanggal))
+      .map(j => `<tr><td>${formatTanggalID(String(j.tanggal).slice(0, 10))}</td><td>${E(j.judul)}</td><td>${E(j.keterangan)}</td>${hapus(j)}</tr>`).join("");
+    const opt = (list, id, nm) => (list || []).map(x => `<option value="${E(x[id])}">${E(x[nm])}</option>`).join("");
+    const form = !adm ? "" : win("Tambah Jadwal Pelajaran", `<div class="grid grid-cols-2 gap-2"><select id="jd-hari" class="retro-select">${HARI.map(h => `<option>${h}</option>`).join("")}</select><select id="jd-kelas" class="retro-select">${opt(db.kelas, "kelas_id", "nama_kelas")}</select><input id="jd-mulai" type="time" class="retro-input"><input id="jd-selesai" type="time" class="retro-input"><select id="jd-mapel" class="retro-select">${opt(db.mapel, "mapel_id", "nama_mapel")}</select><button class="retro-btn btn-coral" onclick="simpanJadwal('pelajaran')">Tambah</button></div>`)
+      + win("Tambah Jadwal Kegiatan", `<input id="jk-judul" class="retro-input" placeholder="Nama kegiatan, mis. Muludan"><input id="jk-tgl" type="date" class="retro-input"><input id="jk-ket" class="retro-input" placeholder="Tempat / keterangan"><button class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button>`);
+    return win("Jadwal Pembelajaran", tabel(["Hari", "Jam", "Kelas", "Mapel", ...aksi], pel)) + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg)) + form;
+  }
+  function simpanJadwal(jenis) {
+    const p = jenis === "pelajaran"
+      ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
+      : { jenis, judul: val("jk-judul"), tanggal: val("jk-tgl"), keterangan: val("jk-ket") };
+    if (jenis === "pelajaran" ? !(p.kelas_id && p.mapel_id && p.jam_mulai && p.jam_selesai > p.jam_mulai) : !(p.judul && p.tanggal)) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
+    kirim("save_jadwal", p);
+  }
+  function hapusJadwal(id) { showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus"); }
+
+  /* 4. Absensi siswa dengan GPS (koordinat = sekolah) */
+  submitAbsenHarianSiswa = async function (e) {
+    e.preventDefault();
+    const status = val("ah-status") || "Hadir", keterangan = val("ah-ket");
+    if (status !== "Hadir" && !keterangan) return showAlertModal("Keterangan Diperlukan", `Harap isi alasan ${status}.`, "warning");
+    const p = { siswa_id: state.user.id_user, kelas_id: state.user.kelas_id || "", status, keterangan };
+    if (status === "Hadir") {
+      showLoading("Mengecek lokasi GPS...");
+      try {
+        const pos = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+        const s = state.db.settings, c = pos.coords;
+        Object.assign(p, { lat: c.latitude, lng: c.longitude, akurasi: c.accuracy });
+        const jarak = haversineMeters(p.lat, p.lng, Number(s.sekolah_lat), Number(s.sekolah_lng));
+        const rad = Number(s.radius_siswa_meter || 15);
+        hideLoading();
+        if (c.accuracy > 30) return showAlertModal("GPS Kurang Akurat", `Akurasi ±${Math.round(c.accuracy)} m. Pindah ke area terbuka lalu coba lagi.`, "warning");
+        if (jarak > rad) return showAlertModal("Di Luar Area", `Jarak Anda ${Math.round(jarak)} m, batas ${rad} m.`, "warning");
+      } catch (err) { hideLoading(); return showAlertModal("Lokasi Diperlukan", "Aktifkan GPS dan izinkan akses lokasi.", "warning"); }
+    }
+    kirim("save_absensi_harian", p);
+  };
+
+  /* Simulasi mode Preview */
+  const apiLama = handlePreviewAPI;
+  handlePreviewAPI = function (action, p) {
+    const db = loadPreviewDB(), ok = m => { savePreviewDB(db); return { ok: true, message: m }; };
+    db.jadwal = db.jadwal || [];
+    if (action === "delete_absensi") { const [t, k] = p.jenis === "guru" ? ["absensi_guru", "absen_guru_id"] : ["absensi_harian", "harian_id"]; db[t] = db[t].filter(a => a[k] !== p.id); return ok("Absensi dihapus."); }
+    if (action === "import_users") { const ada = new Set(db.users.map(u => u.username.toLowerCase())); let n = 0; p.rows.forEach(r => { const k = r.username.toLowerCase(); if (ada.has(k)) return; ada.add(k); db.users.push({ ...r, id_user: uid("USR"), status: "aktif" }); n++; }); return ok(`${n} akun ditambahkan, ${p.rows.length - n} username dobel dilewati.`); }
+    if (action === "reset_password" || action === "change_password") { const u = db.users.find(x => x.id_user === (p.id_user || state.user.id_user)); if (action === "change_password" && u.password !== p.lama) return { ok: false, message: "Password lama salah." }; u.password = p.password || p.baru; return ok("Password diperbarui."); }
+    if (action === "save_jadwal") { db.jadwal.push({ ...p, jadwal_id: uid("JD") }); return ok("Jadwal ditambahkan."); }
+    if (action === "delete_jadwal") { db.jadwal = db.jadwal.filter(j => j.jadwal_id !== p.jadwal_id); return ok("Jadwal dihapus."); }
+    return apiLama(action, p);
+  };
+  </script>
 </body>
 </html>
