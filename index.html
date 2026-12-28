@@ -1995,15 +1995,15 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       const myMapel = (db.mapel || []).filter(m => m.guru_id === guruId);
       const totalSesiTarget = Math.max(1, myMapel.length) * targetPert;
 
-      // 1. Absensi Guru (15%)
+      // 1. Absensi Guru (25%)
       const hadirGuru = (db.absensi_guru || []).filter(a => a.guru_id === guruId && String(a.tanggal || "").startsWith(activeMonth) && a.status === "Hadir").length;
       const pAbsen = Math.min(100, (hadirGuru / targetAbsen) * 100);
 
-      // 2. Jurnal Harian (20%)
+      // 2. Jurnal Harian (15%)
       const jmlJurnal = (db.jurnal_guru || []).filter(j => j.guru_id === guruId && String(j.tanggal || "").startsWith(activeMonth)).length;
       const pJurnal = Math.min(100, (jmlJurnal / totalSesiTarget) * 100);
 
-      // 3. Absensi Mapel (20%)
+      // 3. Absensi Mapel (15%)
       const sesiMapelSet = new Set();
       (db.absensi_mapel || []).forEach(a => {
         if (a.guru_id === guruId && String(a.tanggal || "").startsWith(activeMonth)) {
@@ -2012,7 +2012,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       });
       const pAbsenMapel = Math.min(100, (sesiMapelSet.size / totalSesiTarget) * 100);
 
-      // 4. Nilai Siswa (25%)
+      // 4. Nilai Siswa (15%)
       let totalPairSiswa = 0;
       let filledPairSiswa = 0;
       myMapel.forEach(m => {
@@ -2026,11 +2026,11 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
       });
       const pNilai = totalPairSiswa > 0 ? Math.min(100, (filledPairSiswa / totalPairSiswa) * 100) : 0;
 
-      // 5. Modul Ajar / RPP (10%)
+      // 5. Modul Ajar / RPP (25%)
       const mapelHasModul = myMapel.filter(m => (db.modul_ajar || []).some(md => md.mapel_id === m.mapel_id && md.guru_id === guruId)).length;
       const pModul = myMapel.length > 0 ? Math.min(100, (mapelHasModul / myMapel.length) * 100) : 0;
 
-      // 6. Dokumentasi (10%)
+      // 6. Dokumentasi (5%)
       const jmlDok = (db.dokumentasi || []).filter(d => d.guru_id === guruId && String(d.tanggal || "").startsWith(activeMonth)).length;
       const pDok = Math.min(100, (jmlDok / targetDok) * 100);
 
@@ -2045,12 +2045,12 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
         isCustomAbsen: gt.isCustomAbsen,
         isCustomPert: gt.isCustomPert,
         parts: [
-          { label: "Absensi Guru", weight: "15%", pct: Math.round(pAbsen), detail: `${hadirGuru}/${targetAbsen} hr`, color: "filled-teal" },
-          { label: "Jurnal Harian", weight: "20%", pct: Math.round(pJurnal), detail: `${jmlJurnal}/${totalSesiTarget} sesi`, color: "filled-amber" },
-          { label: "Absensi Mapel", weight: "20%", pct: Math.round(pAbsenMapel), detail: `${sesiMapelSet.size}/${totalSesiTarget} sesi`, color: "filled-blue" },
-          { label: "Nilai Siswa", weight: "25%", pct: Math.round(pNilai), detail: `${filledPairSiswa}/${totalPairSiswa} siswa`, color: "filled-mint" },
-          { label: "Modul / RPP", weight: "10%", pct: Math.round(pModul), detail: `${mapelHasModul}/${myMapel.length} mapel`, color: "filled-coral" },
-          { label: "Dokumentasi", weight: "10%", pct: Math.round(pDok), detail: `${jmlDok}/${targetDok} foto`, color: "filled-coral" }
+          { label: "Absensi Guru", weight: `${Math.round(W("absen") * 100)}%`, pct: Math.round(pAbsen), detail: `${hadirGuru}/${targetAbsen} hr`, color: "filled-teal" },
+          { label: "Jurnal Harian", weight: `${Math.round(W("jurnal") * 100)}%`, pct: Math.round(pJurnal), detail: `${jmlJurnal}/${totalSesiTarget} sesi`, color: "filled-amber" },
+          { label: "Absensi Mapel", weight: `${Math.round(W("absmapel") * 100)}%`, pct: Math.round(pAbsenMapel), detail: `${sesiMapelSet.size}/${totalSesiTarget} sesi`, color: "filled-blue" },
+          { label: "Nilai Siswa", weight: `${Math.round(W("nilai") * 100)}%`, pct: Math.round(pNilai), detail: `${filledPairSiswa}/${totalPairSiswa} siswa`, color: "filled-mint" },
+          { label: "Modul / RPP", weight: `${Math.round(W("modul") * 100)}%`, pct: Math.round(pModul), detail: `${mapelHasModul}/${myMapel.length} mapel`, color: "filled-coral" },
+          { label: "Dokumentasi", weight: `${Math.round(W("dok") * 100)}%`, pct: Math.round(pDok), detail: `${jmlDok}/${targetDok} foto`, color: "filled-coral" }
         ]
       };
     }
@@ -5676,7 +5676,37 @@ function isolatePortal() {
       setTimeout(initApp, 0);
     }
   </script>
-<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js'));</script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        // 1. Paksa cek pembaruan sw.js setiap kali aplikasi dibuka
+        reg.update();
+
+        // 2. Deteksi jika ada Service Worker versi baru
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              // Reload otomatis agar tampilan/data baru langsung muncul
+              window.location.reload();
+            }
+          });
+        });
+      }).catch((err) => console.log('Gagal daftar SW:', err));
+    });
+
+    // 3. Reload sekali saat SW baru resmi mengambil alih
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!refreshing) {
+        refreshing = true;
+        window.location.reload();
+      }
+    });
+  }
+</script>
   <script>
   /* ===== FITUR TAMBAHAN: hapus absensi, impor akun, password, GPS siswa, jadwal, mode ringan ===== */
   const E = v => escapeHtml(v ?? "");
