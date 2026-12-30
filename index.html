@@ -649,7 +649,7 @@ body.adyatama-full > *:not(#adyatama-portal-root):not(#modal-root):not(#loading-
     // =========================================================================
     const IS_PREVIEW = false; // Mode produksi: data dari Google Apps Script
     const GAS_URL = "https://script.google.com/macros/s/AKfycbz_u0YxeGUL1dG2nuB2-gKb3bwalc_Oq6Ig3xUs6veViKEcQlJaQce40e0lEcOn_DcC/exec";
-    const CBT_URL = "URL_CBT_SMADYA_ANDA_DISINI"; // Isi URL CBT SMADYA 1.0 yang sudah ada
+    const CBT_URL = "https://cbt-smadya1.netlify.app/"; // Isi URL CBT SMADYA 1.0 yang sudah ada
     const LMS_URL = "URL_LMS_SMADYA_ANDA_DISINI"; // Isi URL LMS SMADYA yang sudah ada
     const EPERPUS_URL = "URL_EPERPUS_SMADYA_ANDA_DISINI"; // Isi URL E-Perpus SMADYA yang sudah ada
 
@@ -6687,6 +6687,37 @@ function isolatePortal() {
     }
     return apiLama(action, p);
   };
+  const ROLE_LABELS = {
+  admin: 'Admin',
+  guru: 'Guru SMA',
+  guru_smp: 'Guru SMP',
+  siswa: 'Siswa'
+};
+
+function isiOpsiRole(selectEl, includeAll) {
+  if (!selectEl) return;
+  const options = [];
+  if (includeAll) options.push('<option value="">Semua Role</option>');
+  ['admin', 'guru', 'guru_smp', 'siswa'].forEach(r => {
+    options.push(`<option value="${r}">${ROLE_LABELS[r]}</option>`);
+  });
+  selectEl.innerHTML = options.join('');
+}
+
+function bukaMenu(menuKey, user) {
+  const isSmp = user && user.role === 'guru_smp';
+  const menuSmp = ['absensi', 'sk', 'jadwal', 'lms', 'eperpus'];
+
+  if (isSmp && (menuKey === 'nilai' || menuKey === 'absensi_mapel')) {
+    alert('Menu Nilai dan Absensi Mapel hanya dapat diakses oleh Guru SMA.');
+    return;
+  }
+  if (isSmp && menuSmp.indexOf(menuKey) === -1) {
+    alert('Menu ini tidak tersedia untuk Guru SMP.');
+    return;
+  }
+  // lanjutkan render halaman menuKey
+}
 </script>
 </body>
 </html>
