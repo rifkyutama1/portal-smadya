@@ -6718,107 +6718,111 @@ function bukaMenu(menuKey, user) {
   }
   // lanjutkan render halaman menuKey
 }
-  (function () {
-  const SMP_ROLE = 'guru_smp';
-  const SMP_ALLOWED_MENUS = ['absensi', 'sk', 'jadwal', 'lms', 'eperpus'];
+(function () {
+  const ROLE_SMP = 'guru_smp';
+  const MENU_SMP = ['absensi', 'sk', 'jadwal', 'lms', 'eperpus'];
+  const MSG_SMA_ONLY = 'Menu Nilai dan Absensi Mapel hanya dapat diakses oleh Guru SMA.';
 
-  function isGuruSmp(u) {
-    const user = u || window.currentUser || window.user || window.me || null;
-    return !!(user && String(user.role || '').toLowerCase() === SMP_ROLE);
+  function getActiveUser() {
+    return window.currentUser || window.user || window.me || (window.session && window.session.user) || null;
   }
 
-  // 1. Hitung & tampilkan total Guru SMP dari data yang tersedia
-  function syncTotalGuruSmp(data) {
-    const src = data || window.db || window.bootstrapData || {};
-    const users = Array.isArray(src.users) ? src.users : [];
-    const totalSmp = users.filter(u => String(u.role || '').toLowerCase() === SMP_ROLE).length;
-    window.totalGuruSmp = totalSmp;
+  function isSmpUser() {
+    const u = getActiveUser();
+    return !!(u && String(u.role || '').toLowerCase() === ROLE_SMP);
+  }
 
-    document.querySelectorAll('[data-stat="total_guru_smp"], #totalGuruSmp, .total-guru-smp').forEach(el => {
-      el.textContent = String(totalSmp);
+  // 1. Paksa semua <select> role (filter & modal) punya opsi guru_smp
+  function patchRoleSelects() {
+    document.querySelectorAll('select').forEach(sel => {
+      const idOrName = (sel.id + ' ' + sel.name + ' ' + sel.className).toLowerCase();
+      const opts = Array.from(sel.options || []).map(o => o.value);
+      const looksLikeRole = idOrName.includes('role') || (opts.includes('guru') && opts.includes('siswa'));
+      if (looksLikeRole && !opts.includes(ROLE_SMP)) {
+        const opt = document.createElement('option');
+        opt.value = ROLE_SMP;
+        opt.textContent = 'Guru SMP';
+        const siswaOpt = Array.from(sel.options).find(o => o.value === 'siswa');
+        if (siswaOpt) sel.insertBefore(opt, siswaOpt);
+        else sel.appendChild(opt);
+      }
     });
   }
 
-  // 2. Kunci tampilan Absensi, SK, LMS, E-Perpus agar tidak bergaya admin (tanpa upload/edit/hapus)
-  function terapkanModeGuruSmp() {
-    if (!isGuruSmp()) return;
+  // 2. Hitung total guru_smp dari sumber data apa pun yang tersedia
+  function refreshGuruSmpCount(source) {
+    const users =
+      (source && Array.isArray(source.users) && source.users) ||
+      (window.db && Array.isArray(window.db.users) && window.db.users) ||
+      (window.data && Array.isArray(window.data.users) && window.data.users) ||
+      [];
+    if (!users.length && typeof source?.total_guru_smp !== 'number') return;
 
-    const activeMenu = String(window.currentMenu || window.activeMenu || '').toLowerCase();
-    const isRestrictedView = ['absensi', 'sk', 'lms', 'eperpus', 'absen_guru'].some(k => activeMenu.includes(k));
+    const total = typeof source?.total_guru_smp === 'number'
+      ? source.total_guru_smp
+      : users.filter(u => String(u.role || '').toLowerCase() === ROLE_SMP).length;
 
-    // Sembunyikan tombol/form upload, edit, tambah, hapus di area konten & modal
-    const selectors = [
-      '[data-action*="upload"]', '[data-action*="edit"]', '[data-action*="delete"]', '[data-action*="add"]',
-      '.btn-upload', '.btn-edit', '.btn-hapus', '.btn-tambah',
-      'button[id*="upload"]', 'button[id*="edit"]', 'button[id*="hapus"]', 'button[id*="tambah"]',
-      'input[type="file"]'
-    ];
-
-    const roots = document.querySelectorAll('#app, #mainContent, .main-content, .content-area, .panel, main');
-    const targets = roots.length ? roots : [document.body];
-
-    targets.forEach(root => {
-      root.querySelectorAll(selectors.join(',')).forEach(el => {
-        // Biarkan input swafoto absensi masuk/pulang jika memang dipakai, tapi blokir upload berkas SK/LMS/E-Perpus
-        const inAbsensiSelfie = el.closest('[data-menu="absensi"], #panelAbsensi') && /selfie|foto|kamera/i.test(el.id + el.name + el.className);
-        if (activeMenu === 'absensi' && inAbsensiSelfie) return;
-        if (isRestrictedView || el.closest('[data-menu="sk"], [data-menu="lms"], [data-menu="eperpus"], #panelSK, #panelLMS, #panelEperpus')) {
-          el.style.display = 'none';
-          el.setAttribute('disabled', 'disabled');
-        }
-      });
-
-      // Matikan atribut contenteditable pada tabel/kartu di menu SK, LMS, E-Perpus
-      root.querySelectorAll('[contenteditable="true"]').forEach(el => {
-        el.setAttribute('contenteditable', 'false');
-      });
+    document.querySelectorAll('[data-stat="total_guru_smp"], #totalGuruSmp, #countGuruSmp, .total-guru-smp').forEach(el => {
+      el.textContent = String(total);
     });
+  }
 
-    // Sembunyikan menu sidebar di luar daftar yang diizinkan untuk Guru SMP
-    document.querySelectorAll('[data-menu], .nav-item, .menu-btn, a[data-page]').forEach(el => {
-      const key = String(el.dataset.menu || el.dataset.page || '').toLowerCase();
-      if (!key) return;
-      if (key === 'nilai' || key === 'absensi_mapel') {
-        el.dataset.smpBlocked = '1';
+  // 3. Kunci menu & tombol admin saat login guru_smp
+  function lockSmpUi() {
+    patchRoleSelects();
+    refreshGuruSmpCount();
+    if (!isSmpUser()) return;
+
+    // Sembunyikan menu di luar Absensi, SK, Jadwal, LMS, E-Perpus
+    document.querySelectorAll('nav a, nav button, aside a, aside button, .sidebar a, .sidebar button, [data-menu], [data-tab]').forEach(el => {
+      const txt = (el.dataset.menu || el.dataset.tab || el.textContent || '').trim().toLowerCase();
+      if (!txt || txt.includes('keluar') || txt.includes('logout') || txt.includes('segarkan')) return;
+      if (txt.includes('nilai') || txt.includes('absensi mapel') || txt.includes('absen mapel')) {
+        el.onclick = e => { e.preventDefault(); e.stopPropagation(); alert(MSG_SMA_ONLY); };
         return;
       }
-      if (SMP_ALLOWED_MENUS.indexOf(key) === -1 && !/keluar|logout/i.test(key)) {
-        el.style.display = 'none';
+      const allowed = MENU_SMP.some(m => txt.includes(m));
+      if (!allowed) el.style.setProperty('display', 'none', 'important');
+    });
+
+    // Sembunyikan tombol/form upload, tambah, edit, hapus di panel konten & modal
+    const activeText = (document.body.innerText || '').toLowerCase();
+    const inTargetSection = ['absensi', 'sk', 'lms', 'e-perpus', 'eperpus', 'jadwal'].some(k => activeText.includes(k));
+    if (!inTargetSection) return;
+
+    document.querySelectorAll('button, a.btn, input[type="file"], label[for]').forEach(el => {
+      if (el.closest('nav, aside, .sidebar')) return;
+      const label = (el.textContent || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+      const isSelfie = el.type === 'file' && /selfie|foto|kamera/i.test(el.id + el.name);
+      if (isSelfie) return;
+      if (/(upload|unggah|tambah|edit|ubah|hapus|delete|import|reset pw|target|simpan sk|buat)/i.test(label)) {
+        el.style.setProperty('display', 'none', 'important');
+        el.disabled = true;
       }
     });
   }
 
-  // 3. Bungkus fetch/api jika ada agar setiap bootstrap otomatis sinkronkan total Guru SMP & mode SMP
-  const origFetch = window.fetch;
-  if (typeof origFetch === 'function') {
-    window.fetch = async function (...args) {
-      const res = await origFetch.apply(this, args);
-      try {
-        const clone = res.clone();
-        const json = await clone.json();
-        const payload = json && (json.data || json);
-        if (payload && Array.isArray(payload.users)) {
-          syncTotalGuruSmp(payload);
+  // 4. Hook wrapper API umum jika ada
+  ['api', 'callApi', 'requestApi', 'gasCall'].forEach(fnName => {
+    if (typeof window[fnName] === 'function') {
+      const orig = window[fnName];
+      window[fnName] = async function (...args) {
+        const res = await orig.apply(this, args);
+        const payload = res && (res.data || res);
+        if (payload && (payload.users || typeof payload.total_guru_smp === 'number')) {
+          refreshGuruSmpCount(payload);
         }
-      } catch (_) {}
-      setTimeout(terapkanModeGuruSmp, 60);
-      return res;
-    };
-  }
-
-  // 4. Observer ringan untuk menjaga tampilan tetap terkunci saat render ulang DOM
-  const obs = new MutationObserver(() => {
-    if (isGuruSmp()) terapkanModeGuruSmp();
+        setTimeout(lockSmpUi, 50);
+        return res;
+      };
+    }
   });
 
-  document.addEventListener('DOMContentLoaded', () => {
-    syncTotalGuruSmp();
-    terapkanModeGuruSmp();
-    obs.observe(document.body, { childList: true, subtree: true });
+  const mo = new MutationObserver(() => lockSmpUi());
+  window.addEventListener('load', () => {
+    lockSmpUi();
+    mo.observe(document.body, { childList: true, subtree: true });
   });
-
-  window.syncTotalGuruSmp = syncTotalGuruSmp;
-  window.terapkanModeGuruSmp = terapkanModeGuruSmp;
 })();
 </script>
 </body>
