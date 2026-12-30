@@ -6718,6 +6718,108 @@ function bukaMenu(menuKey, user) {
   }
   // lanjutkan render halaman menuKey
 }
+  (function () {
+  const SMP_ROLE = 'guru_smp';
+  const SMP_ALLOWED_MENUS = ['absensi', 'sk', 'jadwal', 'lms', 'eperpus'];
+
+  function isGuruSmp(u) {
+    const user = u || window.currentUser || window.user || window.me || null;
+    return !!(user && String(user.role || '').toLowerCase() === SMP_ROLE);
+  }
+
+  // 1. Hitung & tampilkan total Guru SMP dari data yang tersedia
+  function syncTotalGuruSmp(data) {
+    const src = data || window.db || window.bootstrapData || {};
+    const users = Array.isArray(src.users) ? src.users : [];
+    const totalSmp = users.filter(u => String(u.role || '').toLowerCase() === SMP_ROLE).length;
+    window.totalGuruSmp = totalSmp;
+
+    document.querySelectorAll('[data-stat="total_guru_smp"], #totalGuruSmp, .total-guru-smp').forEach(el => {
+      el.textContent = String(totalSmp);
+    });
+  }
+
+  // 2. Kunci tampilan Absensi, SK, LMS, E-Perpus agar tidak bergaya admin (tanpa upload/edit/hapus)
+  function terapkanModeGuruSmp() {
+    if (!isGuruSmp()) return;
+
+    const activeMenu = String(window.currentMenu || window.activeMenu || '').toLowerCase();
+    const isRestrictedView = ['absensi', 'sk', 'lms', 'eperpus', 'absen_guru'].some(k => activeMenu.includes(k));
+
+    // Sembunyikan tombol/form upload, edit, tambah, hapus di area konten & modal
+    const selectors = [
+      '[data-action*="upload"]', '[data-action*="edit"]', '[data-action*="delete"]', '[data-action*="add"]',
+      '.btn-upload', '.btn-edit', '.btn-hapus', '.btn-tambah',
+      'button[id*="upload"]', 'button[id*="edit"]', 'button[id*="hapus"]', 'button[id*="tambah"]',
+      'input[type="file"]'
+    ];
+
+    const roots = document.querySelectorAll('#app, #mainContent, .main-content, .content-area, .panel, main');
+    const targets = roots.length ? roots : [document.body];
+
+    targets.forEach(root => {
+      root.querySelectorAll(selectors.join(',')).forEach(el => {
+        // Biarkan input swafoto absensi masuk/pulang jika memang dipakai, tapi blokir upload berkas SK/LMS/E-Perpus
+        const inAbsensiSelfie = el.closest('[data-menu="absensi"], #panelAbsensi') && /selfie|foto|kamera/i.test(el.id + el.name + el.className);
+        if (activeMenu === 'absensi' && inAbsensiSelfie) return;
+        if (isRestrictedView || el.closest('[data-menu="sk"], [data-menu="lms"], [data-menu="eperpus"], #panelSK, #panelLMS, #panelEperpus')) {
+          el.style.display = 'none';
+          el.setAttribute('disabled', 'disabled');
+        }
+      });
+
+      // Matikan atribut contenteditable pada tabel/kartu di menu SK, LMS, E-Perpus
+      root.querySelectorAll('[contenteditable="true"]').forEach(el => {
+        el.setAttribute('contenteditable', 'false');
+      });
+    });
+
+    // Sembunyikan menu sidebar di luar daftar yang diizinkan untuk Guru SMP
+    document.querySelectorAll('[data-menu], .nav-item, .menu-btn, a[data-page]').forEach(el => {
+      const key = String(el.dataset.menu || el.dataset.page || '').toLowerCase();
+      if (!key) return;
+      if (key === 'nilai' || key === 'absensi_mapel') {
+        el.dataset.smpBlocked = '1';
+        return;
+      }
+      if (SMP_ALLOWED_MENUS.indexOf(key) === -1 && !/keluar|logout/i.test(key)) {
+        el.style.display = 'none';
+      }
+    });
+  }
+
+  // 3. Bungkus fetch/api jika ada agar setiap bootstrap otomatis sinkronkan total Guru SMP & mode SMP
+  const origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = async function (...args) {
+      const res = await origFetch.apply(this, args);
+      try {
+        const clone = res.clone();
+        const json = await clone.json();
+        const payload = json && (json.data || json);
+        if (payload && Array.isArray(payload.users)) {
+          syncTotalGuruSmp(payload);
+        }
+      } catch (_) {}
+      setTimeout(terapkanModeGuruSmp, 60);
+      return res;
+    };
+  }
+
+  // 4. Observer ringan untuk menjaga tampilan tetap terkunci saat render ulang DOM
+  const obs = new MutationObserver(() => {
+    if (isGuruSmp()) terapkanModeGuruSmp();
+  });
+
+  document.addEventListener('DOMContentLoaded', () => {
+    syncTotalGuruSmp();
+    terapkanModeGuruSmp();
+    obs.observe(document.body, { childList: true, subtree: true });
+  });
+
+  window.syncTotalGuruSmp = syncTotalGuruSmp;
+  window.terapkanModeGuruSmp = terapkanModeGuruSmp;
+})();
 </script>
 </body>
 </html>
