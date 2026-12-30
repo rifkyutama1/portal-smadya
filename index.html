@@ -5720,8 +5720,8 @@ function isolatePortal() {
     });
   }
 </script>
-<script>
-  /* ===== FITUR TAMBAHAN (RAPI & TERPADU) ===== */
+<<script>
+  /* ===== FITUR TAMBAHAN: LIBUR, PIKET & ROLE GURU SMP ===== */
   const E = v => escapeHtml(v ?? "");
   const val = id => (document.getElementById(id)?.value || "").trim();
   const win = (title, body, tb = "tb-blue") =>
@@ -5729,12 +5729,79 @@ function isolatePortal() {
   const tabel = (head, rows) =>
     `<div class="retro-table-wrap"><table class="retro-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${head.length}" class="text-center text-[#6B7075] py-3">Belum ada data.</td></tr>`}</tbody></table></div>`;
 
-  async function kirim(action, payload) {
-    const r = await apiCall(action, payload);
-    if (!r.ok) { showAlertModal("Gagal", r.message, "error"); return false; }
-    await loadBootstrap(true);
-    showAlertModal("Berhasil", r.message, "success");
+  async function kirim(action, payload, opts = {}) {
+    const r = await apiCall(action, payload, { silent: Boolean(opts.silent) });
+    if (!r.ok) {
+      if (!opts.noAlert) showAlertModal("Gagal", r.message, "error");
+      return false;
+    }
+    if (!opts.skipReload) await loadBootstrap(true);
+    if (!opts.silent) showAlertModal("Berhasil", r.message, "success");
     return true;
+  }
+
+  /* Helper Libur & Piket (aman untuk gelar berkoma: dipisah ';' dan catatan '|') */
+  const isLiburJudul = judul => /^\s*libur\b/i.test(String(judul || ""));
+  const isPiketJudul = judul => /^\s*piket\b/i.test(String(judul || ""));
+  const normNama = s => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+
+  function parseKegiatanMeta(j) {
+    const raw = String(j?.keterangan || "");
+    const parts = raw.split("|");
+    const guruList = String(parts[0] || "")
+      .split(";")
+      .map(s => s.trim())
+      .filter(Boolean);
+    const catatan = parts.slice(1).join("|").trim();
+    return { guruList, catatan };
+  }
+
+  function buildKegiatanKeterangan(guruNames, catatan) {
+    const gStr = (guruNames || []).map(s => String(s || "").trim()).filter(Boolean).join("; ");
+    const cStr = String(catatan || "").trim();
+    if (gStr && cStr) return `${gStr} | ${cStr}`;
+    return gStr || cStr;
+  }
+
+  function matchGuruPiket(guruObj, guruNames) {
+    if (!guruObj || !Array.isArray(guruNames) || !guruNames.length) return false;
+    const gName = normNama(guruObj.nama_lengkap);
+    const gUser = normNama(guruObj.username);
+    const gId = normNama(guruObj.id_user);
+    return guruNames.some(raw => {
+      const n = normNama(raw);
+      if (!n) return false;
+      return gName === n || gUser === n || gId === n || gName.startsWith(n) || n.startsWith(gName);
+    });
+  }
+
+  function expandDateRange(startISO, endISO, skipSunday = true, maxDays = 62) {
+    if (!startISO) return { dates: [], error: "Tanggal Mulai wajib diisi." };
+    const end = endISO || startISO;
+    const sDate = new Date(startISO + "T00:00:00");
+    const eDate = new Date(end + "T00:00:00");
+    if (Number.isNaN(sDate.getTime()) || Number.isNaN(eDate.getTime())) {
+      return { dates: [], error: "Format tanggal tidak valid." };
+    }
+    if (eDate < sDate) {
+      return { dates: [], error: "Sampai Tanggal tidak boleh lebih awal dari Tanggal Mulai." };
+    }
+    const dates = [];
+    const cur = new Date(sDate);
+    while (cur <= eDate) {
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, "0");
+      const d = String(cur.getDate()).padStart(2, "0");
+      const iso = `${y}-${m}-${d}`;
+      if (!skipSunday || cur.getDay() !== 0) {
+        dates.push(iso);
+      }
+      if (dates.length > maxDays) {
+        return { dates: [], error: `Rentang tanggal melebihi batas maksimal ${maxDays} hari.` };
+      }
+      cur.setDate(cur.getDate() + 1);
+    }
+    return { dates, error: "" };
   }
 
   /* 1. Hapus absensi (admin) */
@@ -5773,7 +5840,8 @@ function isolatePortal() {
   function unduhTemplate() {
     downloadCSV("template_akun.csv", KOLOM, [
       ["siswa", "Contoh Siswa", "siswa001", "rahasia123", "0012345678", state.db.kelas?.[0]?.nama_kelas || "X-1"],
-      ["guru", "Contoh Guru", "guru001", "rahasia123", "198001012010011001", ""]
+      ["guru", "Budi Santoso, S.Pd.", "guru001", "rahasia123", "198001012010011001", ""],
+      ["guru_smp", "Guru SMP Contoh", "gurusmp01", "rahasia123", "198501012015011002", ""]
     ]);
   }
   function parseCSV(t) {
@@ -5811,14 +5879,14 @@ function isolatePortal() {
       o.role = o.role.toLowerCase();
       const kls = (state.db.kelas || []).find(k => String(k.nama_kelas).toLowerCase() === o.kelas.toLowerCase());
       o.kelas_id = o.role === "siswa" ? (kls?.kelas_id || "") : "";
-      if (!["guru", "siswa"].includes(o.role) || !o.nama_lengkap || !o.username || o.password.length < 6 || (o.role === "siswa" && !kls)) {
+      if (!["guru", "guru_smp", "siswa"].includes(o.role) || !o.nama_lengkap || !o.username || o.password.length < 6 || (o.role === "siswa" && !kls)) {
         salah.push(i + 2);
       } else {
         rows.push(o);
       }
     });
     if (salah.length) {
-      return showAlertModal("Periksa File", `Baris bermasalah: ${salah.join(", ")}. Cek role, nama, username, password (min. 6) dan nama kelas. Tidak ada akun yang diimpor.`, "warning");
+      return showAlertModal("Periksa File", `Baris bermasalah: ${salah.join(", ")}. Cek role (guru/guru_smp/siswa), nama, username, password (min. 6) dan nama kelas.`, "warning");
     }
     showConfirmModal("Impor Akun", `Tambahkan ${rows.length} akun?`, () => kirim("import_users", { rows }), "Impor");
   }
@@ -5842,9 +5910,7 @@ function isolatePortal() {
   }
   async function simpanReset(id) {
     const password = val("rp-new");
-    if (password.length < 6) {
-      return showAlertModal("Periksa Isian", "Password minimal 6 karakter.", "warning");
-    }
+    if (password.length < 6) return showAlertModal("Periksa Isian", "Password minimal 6 karakter.", "warning");
     if (await kirim("reset_password", { id_user: id, password })) closeModal();
   }
   async function gantiPassword() {
@@ -5854,7 +5920,6 @@ function isolatePortal() {
     }
     await kirim("change_password", { lama, baru });
   }
-
   const ringanStyle = document.createElement("style");
   ringanStyle.textContent = ".ringan *, .ringan *::before, .ringan *::after{animation:none!important;transition:none!important;box-shadow:none!important;scroll-behavior:auto!important}";
   document.head.appendChild(ringanStyle);
@@ -5863,23 +5928,13 @@ function isolatePortal() {
     storageSet("mode_ringan", on ? "1" : "0");
     document.documentElement.classList.toggle("ringan", on);
   }
-
   function renderAkun() {
     const pw = state.user.role === "admin" ? "" : win(
       "Ganti Password",
       `<div class="space-y-2.5 max-w-sm">
-        <div>
-          <label class="text-xs font-bold block mb-1">Password Lama</label>
-          <input id="pw-lama" type="password" class="retro-input" placeholder="Masukkan password lama">
-        </div>
-        <div>
-          <label class="text-xs font-bold block mb-1">Password Baru</label>
-          <input id="pw-baru" type="password" class="retro-input" placeholder="Minimal 6 karakter">
-        </div>
-        <div>
-          <label class="text-xs font-bold block mb-1">Ulangi Password Baru</label>
-          <input id="pw-ulang" type="password" class="retro-input" placeholder="Ulangi password baru">
-        </div>
+        <div><label class="text-xs font-bold block mb-1">Password Lama</label><input id="pw-lama" type="password" class="retro-input" placeholder="Masukkan password lama"></div>
+        <div><label class="text-xs font-bold block mb-1">Password Baru</label><input id="pw-baru" type="password" class="retro-input" placeholder="Minimal 6 karakter"></div>
+        <div><label class="text-xs font-bold block mb-1">Ulangi Password Baru</label><input id="pw-ulang" type="password" class="retro-input" placeholder="Ulangi password baru"></div>
         <button type="button" class="retro-btn btn-coral" onclick="gantiPassword()">Simpan Password</button>
         <div class="text-xs text-[#6B7075]">Lupa password? Hubungi Admin untuk reset.</div>
       </div>`,
@@ -5895,7 +5950,7 @@ function isolatePortal() {
     );
   }
 
-  /* 4. Jadwal pelajaran & kegiatan */
+  /* 4. Jadwal pelajaran & kegiatan (rentang tanggal, piket aman gelar berkoma, filter & hapus massal) */
   const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
   function toggleFullscreen() {
     const el = document.documentElement;
@@ -5908,23 +5963,72 @@ function isolatePortal() {
     const jam = j => j.jam_mulai ? String(j.jam_mulai).padStart(5, "0") : "99:99";
     return hari(a) - hari(b) || jam(a).localeCompare(jam(b)) || (parseInt(a.jam_ke) || 99) - (parseInt(b.jam_ke) || 99);
   }
+  function syncPiketInputFromChecks() {
+    const checked = [...document.querySelectorAll(".piket-guru-cb:checked")].map(cb => cb.value);
+    const inp = document.getElementById("jk-piket-list");
+    if (inp) inp.value = checked.join("; ");
+  }
   function renderJadwal() {
     const db = state.db, u = state.user, adm = u.role === "admin", all = db.jadwal || [];
+    const gurus = (db.users || []).filter(x => x.role === "guru" || x.role === "guru_smp");
     const hapus = j => adm
       ? `<td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm btn-amber" onclick="editJadwal('${escapeAttr(j.jadwal_id)}')">Edit</button> <button type="button" class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>`
       : "";
     const aksi = adm ? ["Aksi"] : [];
+
     const pel = all
       .filter(j => j.jenis === "pelajaran")
-      .filter(j => adm || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
+      .filter(j => adm || u.role === "guru_smp" || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
       .sort(urutJadwal)
       .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_ke || "-")}</td><td class="whitespace-nowrap">${j.jam_mulai ? `${E(j.jam_mulai)}–${E(j.jam_selesai)}` : "-"}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`)
       .join("");
-    const keg = all
+
+    const filterTipe = state.jadwalFilterTipe || "semua";
+    const filterQ = String(state.jadwalFilterQ || "").toLowerCase();
+    const kegFiltered = all
       .filter(j => j.jenis === "kegiatan")
-      .sort((a, b) => String(a.tanggal).localeCompare(b.tanggal))
-      .map(j => `<tr><td class="whitespace-nowrap">${formatTanggalID(String(j.tanggal).slice(0, 10))}</td><td>${E(j.judul)}</td><td>${E(j.keterangan)}</td>${hapus(j)}</tr>`)
-      .join("");
+      .filter(j => {
+        if (filterTipe === "libur") return isLiburJudul(j.judul);
+        if (filterTipe === "piket") return isPiketJudul(j.judul);
+        if (filterTipe === "lain") return !isLiburJudul(j.judul) && !isPiketJudul(j.judul);
+        return true;
+      })
+      .filter(j => !filterQ || String(j.judul || "").toLowerCase().includes(filterQ) || String(j.keterangan || "").toLowerCase().includes(filterQ))
+      .sort((a, b) => String(a.tanggal).localeCompare(b.tanggal));
+
+    const keg = kegFiltered.map(j => {
+      const meta = parseKegiatanMeta(j);
+      const badge = isLiburJudul(j.judul)
+        ? `<span class="retro-badge bg-[#D95F43] text-white text-[9.5px] mr-1">LIBUR</span>`
+        : isPiketJudul(j.judul)
+          ? `<span class="retro-badge bg-[#EEB84D] text-[9.5px] mr-1">PIKET</span>`
+          : "";
+      const ketDisp = meta.guruList.length
+        ? `<div><b>Guru Piket:</b> ${E(meta.guruList.join("; "))}</div>${meta.catatan ? `<div class="text-[11px] text-[#555]">${E(meta.catatan)}</div>` : ""}`
+        : E(j.keterangan || "-");
+      return `<tr>
+        ${adm ? `<td class="w-10 text-center"><input type="checkbox" class="pilih-kegiatan" value="${E(j.jadwal_id)}"></td>` : ""}
+        <td class="whitespace-nowrap">${formatTanggalID(String(j.tanggal).slice(0, 10))}</td>
+        <td>${badge}<b>${E(j.judul)}</b></td>
+        <td class="text-xs">${ketDisp}</td>
+        ${hapus(j)}
+      </tr>`;
+    }).join("");
+
+    const kegToolbar = adm ? `
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+        <div class="flex flex-wrap gap-2">
+          <select class="retro-select text-xs w-full sm:w-auto" onchange="state.jadwalFilterTipe=this.value;render()">
+            <option value="semua" ${filterTipe === "semua" ? "selected" : ""}>Semua Kegiatan</option>
+            <option value="libur" ${filterTipe === "libur" ? "selected" : ""}>Libur</option>
+            <option value="piket" ${filterTipe === "piket" ? "selected" : ""}>Piket</option>
+            <option value="lain" ${filterTipe === "lain" ? "selected" : ""}>Lainnya</option>
+          </select>
+          <input class="retro-input text-xs w-full sm:w-52" placeholder="Cari judul / guru piket..." value="${E(state.jadwalFilterQ || "")}" oninput="state.jadwalFilterQ=this.value;render()">
+        </div>
+        <button type="button" class="retro-btn btn-sm btn-danger" onclick="hapusKegiatanMassal()">Hapus Terpilih</button>
+      </div>` : "";
+
     const opt = (arr, idKey, nmKey) => (arr || []).map(x => `<option value="${E(x[idKey])}">${E(x[nmKey])}</option>`).join("");
     const form = !adm ? "" :
       win(
@@ -5941,30 +6045,69 @@ function isolatePortal() {
         "tb-amber"
       ) +
       win(
-        "Tambah Jadwal Kegiatan",
-        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div><label class="text-xs font-bold block mb-1">Nama Kegiatan</label><input id="jk-judul" class="retro-input" placeholder="mis. Libur Nasional / Rapat Guru"></div>
-          <div><label class="text-xs font-bold block mb-1">Tanggal</label><input id="jk-tgl" type="date" class="retro-input"></div>
-          <div class="sm:col-span-2"><label class="text-xs font-bold block mb-1">Tempat / Keterangan</label><input id="jk-ket" class="retro-input" placeholder="Opsional"></div>
+        "Tambah Jadwal Kegiatan (Libur / Piket — Rentang Otomatis)",
+        `<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div class="sm:col-span-3">
+            <label class="text-xs font-bold block mb-1">Judul (awali "Libur ..." untuk potong target, atau "Piket ..." untuk tambah target absen guru)</label>
+            <input id="jk-judul" class="retro-input" placeholder="mis. Libur Semester / Piket Hari Selasa">
+          </div>
+          <div><label class="text-xs font-bold block mb-1">Tanggal Mulai</label><input id="jk-tgl" type="date" class="retro-input"></div>
+          <div><label class="text-xs font-bold block mb-1">Sampai Tanggal (opsional, maks. 62 hr)</label><input id="jk-tgl-akhir" type="date" class="retro-input"></div>
+          <div class="flex items-end pb-1">
+            <label class="flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+              <input id="jk-skip-sun" type="checkbox" checked> Lewati hari Minggu
+            </label>
+          </div>
+          <div class="sm:col-span-3 bg-[#FAF7F1] border border-[#1E1F23] rounded p-2.5 space-y-2">
+            <div class="text-xs font-bold">Centang Guru Piket (aman untuk gelar berkoma, dipisah ";"):</div>
+            <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+              ${gurus.map(g => `<label class="flex items-center gap-1 px-2 py-1 bg-white border border-[#1E1F23] rounded text-[11px] font-bold cursor-pointer"><input type="checkbox" class="piket-guru-cb" value="${E(g.nama_lengkap)}" onchange="syncPiketInputFromChecks()"> ${E(g.nama_lengkap)}</label>`).join("")}
+            </div>
+            <input id="jk-piket-list" class="retro-input text-xs" placeholder="Budi Santoso, S.Pd.; Ratna Dewi, M.Pd.">
+          </div>
+          <div class="sm:col-span-3">
+            <label class="text-xs font-bold block mb-1">Catatan Opsional (disimpan terpisah dengan "|")</label>
+            <input id="jk-ket" class="retro-input" placeholder="mis. Ruang Guru / Pos Satpam">
+          </div>
         </div>
-        <div class="flex justify-end"><button type="button" class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button></div>`,
+        <div class="flex justify-end"><button type="button" class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Simpan Jadwal</button></div>`,
         "tb-teal"
       );
+
     return win("Jadwal Pembelajaran", tabel(["Hari", "Jam Ke", "Waktu", "Kelas", "Mapel", ...aksi], pel), "tb-blue")
-      + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg), "tb-mint")
+      + win(
+        "Jadwal Kegiatan",
+        kegToolbar + tabel([
+          ...(adm ? [`<input type="checkbox" aria-label="Pilih semua" onchange="document.querySelectorAll('.pilih-kegiatan').forEach(c=>c.checked=this.checked)">`] : []),
+          "Tanggal", "Kegiatan", "Keterangan / Guru Piket", ...aksi
+        ], keg),
+        "tb-mint"
+      )
       + form;
   }
+
   function editJadwal(id) {
     const j = (state.db.jadwal || []).find(x => x.jadwal_id === id);
     if (!j) return;
     render();
-    const isi = j.jenis === "pelajaran"
-      ? { "jd-hari": j.hari, "jd-kelas": j.kelas_id, "jd-mapel": j.mapel_id, "jd-jam": j.jam_ke, "jd-mulai": j.jam_mulai, "jd-selesai": j.jam_selesai }
-      : { "jk-judul": j.judul, "jk-tgl": String(j.tanggal).slice(0, 10), "jk-ket": j.keterangan };
-    Object.entries(isi).forEach(([k, v]) => {
-      const el = document.getElementById(k);
-      if (el) el.value = el.type === "time" && v ? String(v).padStart(5, "0") : v || "";
-    });
+    if (j.jenis === "pelajaran") {
+      const isi = { "jd-hari": j.hari, "jd-kelas": j.kelas_id, "jd-mapel": j.mapel_id, "jd-jam": j.jam_ke, "jd-mulai": j.jam_mulai, "jd-selesai": j.jam_selesai };
+      Object.entries(isi).forEach(([k, v]) => {
+        const el = document.getElementById(k);
+        if (el) el.value = el.type === "time" && v ? String(v).padStart(5, "0") : v || "";
+      });
+    } else {
+      const meta = parseKegiatanMeta(j);
+      const tgl = String(j.tanggal).slice(0, 10);
+      if (document.getElementById("jk-judul")) document.getElementById("jk-judul").value = j.judul || "";
+      if (document.getElementById("jk-tgl")) document.getElementById("jk-tgl").value = tgl;
+      if (document.getElementById("jk-tgl-akhir")) document.getElementById("jk-tgl-akhir").value = tgl;
+      if (document.getElementById("jk-piket-list")) document.getElementById("jk-piket-list").value = meta.guruList.join("; ");
+      if (document.getElementById("jk-ket")) document.getElementById("jk-ket").value = meta.catatan;
+      document.querySelectorAll(".piket-guru-cb").forEach(cb => {
+        cb.checked = matchGuruPiket({ nama_lengkap: cb.value }, meta.guruList);
+      });
+    }
     const tombol = document.querySelector(`[onclick="simpanJadwal('${j.jenis}')"]`);
     if (tombol) {
       tombol.textContent = "Simpan Perubahan";
@@ -5972,20 +6115,85 @@ function isolatePortal() {
       tombol.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }
-  function simpanJadwal(jenis) {
-    const p = jenis === "pelajaran"
-      ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_ke: val("jd-jam"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
-      : { jenis, judul: val("jk-judul"), tanggal: val("jk-tgl"), keterangan: val("jk-ket") };
-    const valid = jenis === "pelajaran"
-      ? (p.kelas_id && p.mapel_id && p.jam_ke && ((!p.jam_mulai && !p.jam_selesai) || p.jam_selesai > p.jam_mulai))
-      : (p.judul && p.tanggal);
-    if (!valid) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
-    const edit = document.querySelector(`[onclick="simpanJadwal('${jenis}')"]`)?.dataset.edit;
-    if (edit) p.jadwal_id = edit;
-    kirim("save_jadwal", p);
+
+  async function simpanJadwal(jenis) {
+    const tombol = document.querySelector(`[onclick="simpanJadwal('${jenis}')"]`);
+    const edit = tombol?.dataset.edit || "";
+    if (jenis === "pelajaran") {
+      const p = {
+        jenis,
+        hari: val("jd-hari"),
+        kelas_id: val("jd-kelas"),
+        mapel_id: val("jd-mapel"),
+        jam_ke: val("jd-jam"),
+        jam_mulai: val("jd-mulai"),
+        jam_selesai: val("jd-selesai")
+      };
+      if (!p.kelas_id || !p.mapel_id || !p.jam_ke || ((p.jam_mulai || p.jam_selesai) && !(p.jam_selesai > p.jam_mulai))) {
+        return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal pelajaran dengan benar.", "warning");
+      }
+      if (edit) p.jadwal_id = edit;
+      const ok = await kirim("save_jadwal", p);
+      if (ok && tombol) { tombol.textContent = "Tambah"; delete tombol.dataset.edit; }
+      return;
+    }
+
+    const judul = val("jk-judul");
+    const startTgl = val("jk-tgl");
+    const endTgl = val("jk-tgl-akhir") || startTgl;
+    const skipSun = Boolean(document.getElementById("jk-skip-sun")?.checked);
+    const guruNames = val("jk-piket-list").split(";").map(s => s.trim()).filter(Boolean);
+    const catatan = val("jk-ket");
+    const ket = buildKegiatanKeterangan(guruNames, catatan);
+
+    if (!judul || !startTgl) {
+      return showAlertModal("Belum Lengkap", "Judul dan Tanggal Mulai wajib diisi.", "warning");
+    }
+
+    if (edit) {
+      const ok = await kirim("save_jadwal", { jadwal_id: edit, jenis, judul, tanggal: startTgl, keterangan: ket });
+      if (ok && tombol) { tombol.textContent = "Simpan Jadwal"; delete tombol.dataset.edit; }
+      return;
+    }
+
+    const { dates, error } = expandDateRange(startTgl, endTgl, skipSun, 62);
+    if (error) return showAlertModal("Rentang Tanggal Tidak Valid", error, "warning");
+    if (!dates.length) return showAlertModal("Tidak Ada Tanggal", "Semua tanggal dalam rentang terlewati (mis. hari Minggu).", "warning");
+
+    let saved = 0;
+    for (let i = 0; i < dates.length; i++) {
+      showLoading(`Menyimpan jadwal ${i + 1}/${dates.length} (${dates[i]})...`);
+      const ok = await kirim("save_jadwal", { jenis, judul, tanggal: dates[i], keterangan: ket }, { silent: true, skipReload: true, noAlert: true });
+      if (ok) saved++;
+      else break;
+    }
+    hideLoading();
+    await loadBootstrap(true);
+    if (saved === dates.length) {
+      showAlertModal("Berhasil", `${saved} jadwal kegiatan berhasil disimpan berurutan.`, "success");
+    } else {
+      showAlertModal("Sebagian Tersimpan", `${saved} dari ${dates.length} jadwal tersimpan. Periksa koneksi GAS lalu ulangi sisanya.`, "warning");
+    }
   }
+
   function hapusJadwal(id) {
     showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus");
+  }
+
+  function hapusKegiatanMassal() {
+    const ids = [...document.querySelectorAll(".pilih-kegiatan:checked")].map(c => c.value);
+    if (!ids.length) return showAlertModal("Belum Dipilih", "Centang jadwal kegiatan yang ingin dihapus.", "warning");
+    showConfirmModal("Hapus Massal", `Hapus ${ids.length} jadwal kegiatan terpilih?`, async () => {
+      let deleted = 0;
+      for (let i = 0; i < ids.length; i++) {
+        showLoading(`Menghapus jadwal ${i + 1}/${ids.length}...`);
+        const ok = await kirim("delete_jadwal", { jadwal_id: ids[i] }, { silent: true, skipReload: true, noAlert: true });
+        if (ok) deleted++;
+      }
+      hideLoading();
+      await loadBootstrap(true);
+      showAlertModal("Selesai", `${deleted} dari ${ids.length} jadwal kegiatan dihapus.`, "success");
+    }, "Hapus Massal");
   }
 
   /* 5. Absensi siswa dengan GPS */
@@ -6013,7 +6221,7 @@ function isolatePortal() {
     kirim("save_absensi_harian", p);
   };
 
-  /* 6. Perhitungan hari efektif & progres guru (tanpa SMP) */
+  /* 6. Perhitungan Libur & Piket (tanpa double-count, tanpa Rekap SMP) */
   const list = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
   const tgl10 = t => String(t || "").slice(0, 10);
   const namaHari = t => ["Minggu", ...HARI][new Date(tgl10(t) + "T00:00:00").getDay()];
@@ -6024,27 +6232,52 @@ function isolatePortal() {
   const waliKelas = () =>
     (state.db?.kelas || []).filter(k => k.wali_guru_id === state.user?.id_user);
 
-  function tanggalEfektif(bln) {
+  function tanggalBulan(bln) {
     const [y, m] = bln.split("-").map(Number);
-    const libur = (state.db.jadwal || [])
-      .filter(j => j.jenis === "kegiatan" && /^\s*libur/i.test(j.judul || ""))
-      .map(j => tgl10(j.tanggal));
     return Array.from(
       { length: new Date(y, m, 0).getDate() },
       (_, i) => `${bln}-${String(i + 1).padStart(2, "0")}`
-    ).filter(t => !libur.includes(t));
+    );
   }
-
+  function tanggalLibur(bln) {
+    return new Set(
+      (state.db?.jadwal || [])
+        .filter(j => j.jenis === "kegiatan" && isLiburJudul(j.judul) && String(j.tanggal).startsWith(bln))
+        .map(j => tgl10(j.tanggal))
+    );
+  }
+  function tanggalEfektif(bln) {
+    const libur = tanggalLibur(bln);
+    return tanggalBulan(bln).filter(t => !libur.has(t));
+  }
   function hariKerjaGuru(g) {
     const h = list(g?.hari_sma);
     return h.length ? h : HARI.slice(0, Number(g?.hari_kerja_minggu) || 5);
   }
+  function getPiketTambahan(guruObj, bln) {
+    if (!guruObj) return 0;
+    const hariNormal = hariKerjaGuru(guruObj);
+    const libur = tanggalLibur(bln);
+    const dates = new Set();
+    (state.db?.jadwal || []).forEach(j => {
+      if (j.jenis !== "kegiatan" || !isPiketJudul(j.judul)) return;
+      const t = tgl10(j.tanggal);
+      if (!t.startsWith(bln) || libur.has(t)) return;
+      if (hariNormal.includes(namaHari(t))) return; // tidak double-count hari mengajar normal
+      const meta = parseKegiatanMeta(j);
+      if (matchGuruPiket(guruObj, meta.guruList)) dates.add(t);
+    });
+    return dates.size;
+  }
 
   getGuruTargetInfo = function (g, bln = currentMonthISO()) {
     const hari = hariKerjaGuru(g);
+    const baseTarget = Math.max(1, tanggalEfektif(bln).filter(t => hari.includes(namaHari(t))).length);
+    const piketBonus = getPiketTambahan(g, bln);
     return {
       hariKerja: hari.length,
-      targetAbsen: Math.max(1, tanggalEfektif(bln).filter(t => hari.includes(namaHari(t))).length),
+      targetAbsen: baseTarget + piketBonus,
+      piketBonus,
       targetPert: 0,
       isCustomAbsen: true,
       isCustomPert: false
@@ -6056,7 +6289,8 @@ function isolatePortal() {
     bln = bln || currentMonthISO();
     const db = state.db;
     const r = progLama(id, bln);
-    const t = getGuruTargetInfo((db.users || []).find(u => u.id_user === id), bln);
+    const guruObj = (db.users || []).find(u => u.id_user === id);
+    const t = getGuruTargetInfo(guruObj, bln);
     const mapel = (db.mapel || []).filter(m => m.guru_id === id);
     const ids = mapel.map(m => m.mapel_id);
     let sesi = 0;
@@ -6109,7 +6343,6 @@ function isolatePortal() {
     HARI.map(h =>
       `<label class="flex items-center gap-1.5 px-2.5 py-1 bg-[#F4EFE6] border border-[#1E1F23] rounded text-xs font-bold cursor-pointer"><input type="checkbox" class="${cls}" value="${h}" ${on.includes(h) ? "checked" : ""}> ${h}</label>`
     ).join("");
-
   function panelSiswa(kelasId) {
     const rows = (state.db.users || [])
       .filter(u => u.role === "siswa" && (!kelasId || u.kelas_id === kelasId))
@@ -6136,44 +6369,7 @@ function isolatePortal() {
     );
   }
 
-  function renderWali() {
-    const kelas = waliKelas();
-    const k = kelas.find(x => x.kelas_id === state.waliId) || kelas[0];
-    if (!k) return "";
-    const db = state.db;
-    const bulanan = state.waliMode === "bulan";
-    const tgl = state.waliTgl || todayISO();
-    const bln = state.waliBln || currentMonthISO();
-    const siswa = (db.users || []).filter(u => u.role === "siswa" && u.kelas_id === k.kelas_id);
-    const absen = siswa.map(s => {
-      const a = (db.absensi_harian || []).filter(x => x.siswa_id === s.id_user && String(x.tanggal).startsWith(bulanan ? bln : tgl));
-      const n = st => a.filter(x => x.status === st).length;
-      return `<tr><td>${E(s.nama_lengkap)}</td>${bulanan ? `<td>${n("Hadir")}</td><td>${n("Izin")}</td><td>${n("Sakit")}</td>` : `<td>${a[0] ? statusBadge(a[0].status) : "Belum absen"}</td>`}</tr>`;
-    }).join("");
-    const nilai = (db.nilai_siswa || []).filter(
-      n => n.semester === db.settings?.semester_aktif && n.tahun_ajaran === db.settings?.tahun_ajaran && siswa.some(s => s.id_user === n.siswa_id)
-    );
-    const mapel = (db.mapel || []).filter(m => kelasMapel(m).includes(k.kelas_id));
-    const baris = siswa.map(s =>
-      `<tr><td>${E(s.nama_lengkap)}</td>${mapel.map(m => `<td>${E(nilai.find(n => n.siswa_id === s.id_user && n.mapel_id === m.mapel_id)?.nilai_akhir ?? "-")}</td>`).join("")}</tr>`
-    ).join("");
-    return `<div class="max-w-xs"><label class="text-xs font-bold block mb-1 text-white">Pilih Kelas Binaan</label><select class="retro-select" onchange="state.waliId=this.value;render()">${kelas.map(x => `<option value="${E(x.kelas_id)}" ${x === k ? "selected" : ""}>${E(x.nama_kelas)}</option>`).join("")}</select></div>`
-      + win(
-        "Rekap Absensi — " + E(k.nama_kelas),
-        `<div class="flex flex-col sm:flex-row gap-2">
-          <select class="retro-select w-full sm:w-auto text-xs" onchange="state.waliMode=this.value;render()">
-            <option value="hari" ${!bulanan ? "selected" : ""}>Harian</option>
-            <option value="bulan" ${bulanan ? "selected" : ""}>Bulanan</option>
-          </select>
-          <input class="retro-input w-full sm:w-auto text-xs" type="${bulanan ? "month" : "date"}" value="${bulanan ? bln : tgl}" onchange="state.${bulanan ? "waliBln" : "waliTgl"}=this.value;render()">
-        </div>${tabel(bulanan ? ["Nama", "Hadir", "Izin", "Sakit"] : ["Nama", "Status"], absen)}`,
-        "tb-blue"
-      )
-      + win("Rekap Nilai Akhir Semua Mapel", tabel(["Nama", ...mapel.map(m => E(m.nama_mapel))], baris), "tb-amber")
-      + panelSiswa(k.kelas_id);
-  }
-
-  /* 8. Hari mengajar guru (tanpa SMP) */
+  /* 8. Hari mengajar guru + ringkasan Libur / Piket */
   function aturHari(id) {
     const g = (state.db.users || []).find(u => u.id_user === id);
     if (!g) return;
@@ -6198,24 +6394,64 @@ function isolatePortal() {
   }
   function panelUnit() {
     const bln = state.adminAbsenBulan || currentMonthISO();
+    const liburCount = tanggalLibur(bln).size;
+    const piketCount = new Set(
+      (state.db.jadwal || [])
+        .filter(j => j.jenis === "kegiatan" && isPiketJudul(j.judul) && String(j.tanggal).startsWith(bln))
+        .map(j => tgl10(j.tanggal))
+    ).size;
     const rows = (state.db.users || [])
-      .filter(u => u.role === "guru")
+      .filter(u => u.role === "guru" || u.role === "guru_smp")
       .map(g => {
         const a = (state.db.absensi_guru || []).filter(x => x.guru_id === g.id_user && x.status === "Hadir" && String(x.tanggal).startsWith(bln));
+        const info = getGuruTargetInfo(g, bln);
         const jadwal = list(g.hari_sma).length ? list(g.hari_sma).join(", ") : `${Number(g.hari_kerja_minggu) || 5} hr/minggu`;
-        return `<tr><td>${E(g.nama_lengkap)}</td><td>${a.length}/${getGuruTargetInfo(g, bln).targetAbsen}</td><td>${E(jadwal)}</td><td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm" onclick="aturHari('${escapeAttr(g.id_user)}')">Atur Hari</button></td></tr>`;
+        const badgePiket = info.piketBonus ? ` <span class="retro-badge bg-[#EEB84D] text-[9.5px]">+${info.piketBonus} piket</span>` : "";
+        return `<tr>
+          <td><b>${E(g.nama_lengkap)}</b> <span class="retro-badge bg-[#EAE4D8] text-[9.5px]">${g.role === "guru_smp" ? "GURU SMP" : "GURU"}</span></td>
+          <td>${a.length}/${info.targetAbsen}${badgePiket}</td>
+          <td>${E(jadwal)}</td>
+          <td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm" onclick="aturHari('${escapeAttr(g.id_user)}')">Atur Hari</button></td>
+        </tr>`;
       })
       .join("");
+    const ringkasan = `<div class="flex flex-wrap gap-2 text-xs font-mono-retro font-bold">
+      <span class="retro-badge bg-[#D95F43] text-white">Libur ${bln}: ${liburCount} hari</span>
+      <span class="retro-badge bg-[#EEB84D]">Piket ${bln}: ${piketCount} hari</span>
+    </div>`;
     return win(
       "Hari Mengajar & Rekap Kehadiran " + bln,
-      tabel(["Guru", "Hadir/Target", "Hari Mengajar", "Aksi"], rows),
+      ringkasan + tabel(["Guru", "Hadir/Target", "Hari Mengajar", "Aksi"], rows),
       "tb-teal"
     );
   }
 
-  /* 9. Menu & tampilan aktif (tanpa filter SMP) */
+  /* 9. Role Guru SMP, Menu Terbatas & Notifikasi Nilai/Absen Mapel */
+  function isGuruSMP() {
+    return state.user?.role === "guru_smp";
+  }
+  function notifyGuruSmaOnly(menuId) {
+    const nama = menuId === "nilai" ? "Nilai Siswa" : "Absensi Mapel";
+    showAlertModal(
+      "Akses Dibatasi",
+      `Menu ${nama} hanya bisa diakses oleh guru SMA.`,
+      "warning"
+    );
+  }
+
   const menuLama = getMenusForRole;
   getMenusForRole = function (role) {
+    if (role === "guru_smp") {
+      return [
+        { id: "home", label: "Beranda", icon: "home", tb: "tb-blue" },
+        { id: "absensi_guru", label: "Absensi", icon: "camera", tb: "tb-coral" },
+        { id: "sk_saya", label: "SK", icon: "sk", tb: "tb-rose" },
+        { id: "jadwal", label: "Jadwal", icon: "notes", tb: "tb-teal" },
+        { id: "lms", label: "LMS", icon: "lms", tb: "tb-blue", isExternal: true },
+        { id: "eperpus", label: "EPerpus", icon: "eperpus", tb: "tb-amber", isExternal: true },
+        { id: "akun", label: "Akun", icon: "settings", tb: "tb-blue" }
+      ];
+    }
     const m = menuLama(role);
     if (role === "guru" && waliKelas().length && !m.some(x => x.id === "wali")) {
       m.splice(1, 0, { id: "wali", label: "Wali Kelas", icon: "users", tb: "tb-teal" });
@@ -6223,11 +6459,40 @@ function isolatePortal() {
     return m;
   };
 
+  const openMenuLama = openMenu;
+  openMenu = function (menuId, autoLaunchExternal = true) {
+    if (isGuruSMP() && (menuId === "nilai" || menuId === "absensi_mapel")) {
+      return notifyGuruSmaOnly(menuId);
+    }
+    return openMenuLama(menuId, autoLaunchExternal);
+  };
+
+  const openUserModalLama = openUserModal;
+  openUserModal = function (id = "") {
+    openUserModalLama(id);
+    const roleSel = document.getElementById("uf-role");
+    if (roleSel && ![...roleSel.options].some(o => o.value === "guru_smp")) {
+      const opt = document.createElement("option");
+      opt.value = "guru_smp";
+      opt.textContent = "Guru SMP";
+      roleSel.insertBefore(opt, roleSel.querySelector('option[value="admin"]') || null);
+      if (id) {
+        const ex = (state.db?.users || []).find(u => u.id_user === id);
+        if (ex?.role === "guru_smp") roleSel.value = "guru_smp";
+      }
+    }
+  };
+
   const viewLama = renderActiveView;
   renderActiveView = function () {
     if (!state.db) return viewLama();
     const m = state.activeMenu;
     const role = state.user?.role;
+    if (role === "guru_smp" && (m === "nilai" || m === "absensi_mapel")) {
+      setTimeout(() => notifyGuruSmaOnly(m), 0);
+      state.activeMenu = "home";
+      return renderGuruHome();
+    }
     let html = "";
     if (role === "guru" && m === "wali") html = renderWali();
     else if (role === "admin" && m === "users") html = viewLama() + panelSiswa(state.adminUserKelas);
@@ -6282,7 +6547,6 @@ function isolatePortal() {
     };
     if (await kirim("save_modul", p)) closeModal();
   };
-
   const monLama = renderAdminMonitoring;
   renderAdminMonitoring = function () {
     const html = monLama();
@@ -6312,9 +6576,7 @@ function isolatePortal() {
     const focusPh = isInput && !focusId ? (active.getAttribute("placeholder") || "") : "";
     const selStart = isInput && typeof active.selectionStart === "number" ? active.selectionStart : null;
     const selEnd = isInput && typeof active.selectionEnd === "number" ? active.selectionEnd : null;
-
     renderAsli();
-
     const shellAfter = document.getElementById("app-shell");
     if (!shellAfter || (!focusId && !focusPh)) return;
     const el = focusId
@@ -6335,7 +6597,6 @@ function isolatePortal() {
     const ok = m => { savePreviewDB(db); return { ok: true, message: m }; };
     db.jadwal = db.jadwal || [];
     db.modul_ajar = db.modul_ajar || [];
-
     if (action === "delete_absensi") {
       const [t, k] = p.jenis === "guru" ? ["absensi_guru", "absen_guru_id"] : ["absensi_harian", "harian_id"];
       db[t] = (db[t] || []).filter(a => a[k] !== p.id);
@@ -6424,9 +6685,8 @@ function isolatePortal() {
       u.hari_smp = "";
       return ok("Hari mengajar berhasil diperbarui.");
     }
-
     return apiLama(action, p);
   };
-  </script>
+</script>
 </body>
 </html>
