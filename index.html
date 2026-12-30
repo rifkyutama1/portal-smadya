@@ -5720,24 +5720,49 @@ function isolatePortal() {
     });
   }
 </script>
-  <script>
-  /* ===== FITUR TAMBAHAN: hapus absensi, impor akun, password, GPS siswa, jadwal, mode ringan ===== */
+<script>
+  /* ===== FITUR TAMBAHAN (RAPI & TERPADU) ===== */
   const E = v => escapeHtml(v ?? "");
   const val = id => (document.getElementById(id)?.value || "").trim();
-  const win = (title, body) => `<div class="retro-window mt-4"><div class="retro-titlebar tb-blue"><span>${title}</span></div><div class="p-3 space-y-3">${body}</div></div>`;
-  const tabel = (head, rows) => `<div class="retro-table-wrap"><table class="retro-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${head.length}" class="text-center">Belum ada data.</td></tr>`}</tbody></table></div>`;
+  const win = (title, body, tb = "tb-blue") =>
+    `<div class="retro-window mt-4"><div class="retro-titlebar ${tb}"><span>${title}</span></div><div class="p-3 sm:p-4 space-y-3">${body}</div></div>`;
+  const tabel = (head, rows) =>
+    `<div class="retro-table-wrap"><table class="retro-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${head.length}" class="text-center text-[#6B7075] py-3">Belum ada data.</td></tr>`}</tbody></table></div>`;
+
   async function kirim(action, payload) {
     const r = await apiCall(action, payload);
     if (!r.ok) { showAlertModal("Gagal", r.message, "error"); return false; }
-    await loadBootstrap(true); showAlertModal("Berhasil", r.message, "success"); return true;
+    await loadBootstrap(true);
+    showAlertModal("Berhasil", r.message, "success");
+    return true;
   }
 
   /* 1. Hapus absensi (admin) */
   function panelHapusAbsen() {
-    const jenis = state.hapusJenis || "siswa", tgl = state.hapusTgl || todayISO(), g = jenis === "guru";
-    const rows = (state.db[g ? "absensi_guru" : "absensi_harian"] || []).filter(a => String(a.tanggal).slice(0, 10) === tgl)
-      .map(a => `<tr><td>${E(getUserName(g ? a.guru_id : a.siswa_id))}</td><td>${E(a.status)}</td><td><button class="retro-btn btn-sm btn-danger" onclick="hapusAbsen('${jenis}','${escapeAttr(g ? a.absen_guru_id : a.harian_id)}')">Hapus</button></td></tr>`).join("");
-    return win("Hapus Absensi (Admin)", `<div class="flex gap-2"><select class="retro-select" onchange="state.hapusJenis=this.value;render()"><option value="siswa">Siswa</option><option value="guru" ${g ? "selected" : ""}>Guru</option></select><input type="date" class="retro-input" value="${tgl}" onchange="state.hapusTgl=this.value;render()"></div>${tabel(["Nama", "Status", "Aksi"], rows)}`);
+    const jenis = state.hapusJenis || "siswa";
+    const tgl = state.hapusTgl || todayISO();
+    const g = jenis === "guru";
+    const rows = (state.db[g ? "absensi_guru" : "absensi_harian"] || [])
+      .filter(a => String(a.tanggal).slice(0, 10) === tgl)
+      .map(a => `<tr><td>${E(getUserName(g ? a.guru_id : a.siswa_id))}</td><td>${statusBadge(a.status)}</td><td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm btn-danger" onclick="hapusAbsen('${jenis}','${escapeAttr(g ? a.absen_guru_id : a.harian_id)}')">Hapus</button></td></tr>`)
+      .join("");
+    return win(
+      "Hapus Absensi (Admin)",
+      `<div class="flex flex-col sm:flex-row gap-2 sm:items-end">
+        <div class="w-full sm:w-auto">
+          <label class="text-xs font-bold block mb-1">Jenis</label>
+          <select class="retro-select w-full sm:w-auto text-xs" onchange="state.hapusJenis=this.value;render()">
+            <option value="siswa" ${!g ? "selected" : ""}>Siswa</option>
+            <option value="guru" ${g ? "selected" : ""}>Guru</option>
+          </select>
+        </div>
+        <div class="w-full sm:w-auto">
+          <label class="text-xs font-bold block mb-1">Tanggal</label>
+          <input type="date" class="retro-input w-full sm:w-auto text-xs" value="${tgl}" onchange="state.hapusTgl=this.value;render()">
+        </div>
+      </div>${tabel(["Nama", "Status", "Aksi"], rows)}`,
+      "tb-rose"
+    );
   }
   function hapusAbsen(jenis, id) {
     showConfirmModal("Hapus Absensi", "Data absensi ini akan dihapus permanen. Lanjutkan?", () => kirim("delete_absensi", { jenis, id }), "Hapus");
@@ -5746,16 +5771,24 @@ function isolatePortal() {
   /* 2. Template + impor akun */
   const KOLOM = ["role", "nama_lengkap", "username", "password", "nip_nisn", "kelas"];
   function unduhTemplate() {
-    downloadCSV("template_akun.csv", KOLOM, [["siswa", "Contoh Siswa", "siswa001", "rahasia123", "0012345678", state.db.kelas?.[0]?.nama_kelas || "X-1"], ["guru", "Contoh Guru", "guru001", "rahasia123", "198001012010011001", ""]]);
+    downloadCSV("template_akun.csv", KOLOM, [
+      ["siswa", "Contoh Siswa", "siswa001", "rahasia123", "0012345678", state.db.kelas?.[0]?.nama_kelas || "X-1"],
+      ["guru", "Contoh Guru", "guru001", "rahasia123", "198001012010011001", ""]
+    ]);
   }
   function parseCSV(t) {
     t = t.replace(/^\uFEFF/, "").replace(/^sep=.*\r?\n/i, "");
-    const first = t.split("\n")[0], d = first.split(";").length > first.split(",").length ? ";" : ",";
-    const out = []; let row = [], c = "", q = false;
+    const first = t.split("\n")[0];
+    const d = first.split(";").length > first.split(",").length ? ";" : ",";
+    const out = [];
+    let row = [], c = "", q = false;
     for (let i = 0; i < t.length; i++) {
       const ch = t[i];
-      if (q) { if (ch !== '"') c += ch; else if (t[i + 1] === '"') { c += '"'; i++; } else q = false; }
-      else if (ch === '"') q = true;
+      if (q) {
+        if (ch !== '"') c += ch;
+        else if (t[i + 1] === '"') { c += '"'; i++; }
+        else q = false;
+      } else if (ch === '"') q = true;
       else if (ch === d) { row.push(c); c = ""; }
       else if (ch === "\n") { row.push(c); out.push(row); row = []; c = ""; }
       else if (ch !== "\r") c += ch;
@@ -5764,51 +5797,105 @@ function isolatePortal() {
     return out.filter(r => r.some(x => x.trim()));
   }
   async function imporAkun(input) {
-    const file = input.files[0]; if (!file) return;
-    const [head, ...data] = parseCSV(await file.text()); input.value = "";
+    const file = input.files[0];
+    if (!file) return;
+    const [head, ...data] = parseCSV(await file.text());
+    input.value = "";
     const h = (head || []).map(x => x.trim().toLowerCase());
-    if (!KOLOM.every(k => h.includes(k))) return showAlertModal("Format Salah", "Gunakan template CSV yang disediakan.", "warning");
+    if (!KOLOM.every(k => h.includes(k))) {
+      return showAlertModal("Format Salah", "Gunakan template CSV yang disediakan.", "warning");
+    }
     const rows = [], salah = [];
     data.forEach((r, i) => {
       const o = Object.fromEntries(KOLOM.map(k => [k, (r[h.indexOf(k)] || "").trim()]));
       o.role = o.role.toLowerCase();
       const kls = (state.db.kelas || []).find(k => String(k.nama_kelas).toLowerCase() === o.kelas.toLowerCase());
       o.kelas_id = o.role === "siswa" ? (kls?.kelas_id || "") : "";
-      if (!["guru", "siswa"].includes(o.role) || !o.nama_lengkap || !o.username || o.password.length < 6 || (o.role === "siswa" && !kls)) salah.push(i + 2);
-      else rows.push(o);
+      if (!["guru", "siswa"].includes(o.role) || !o.nama_lengkap || !o.username || o.password.length < 6 || (o.role === "siswa" && !kls)) {
+        salah.push(i + 2);
+      } else {
+        rows.push(o);
+      }
     });
-    if (salah.length) return showAlertModal("Periksa File", `Baris bermasalah: ${salah.join(", ")}. Cek role, nama, username, password (min. 6) dan nama kelas. Tidak ada akun yang diimpor.`, "warning");
+    if (salah.length) {
+      return showAlertModal("Periksa File", `Baris bermasalah: ${salah.join(", ")}. Cek role, nama, username, password (min. 6) dan nama kelas. Tidak ada akun yang diimpor.`, "warning");
+    }
     showConfirmModal("Impor Akun", `Tambahkan ${rows.length} akun?`, () => kirim("import_users", { rows }), "Impor");
   }
 
-  /* 3. Password */
+  /* 3. Password & Mode Ringan */
   function resetPassword(id) {
-    showCustomModal("Reset Password", "tb-amber", `<div class="space-y-3"><input id="rp-new" class="retro-input" placeholder="Password baru (min. 6)"><button class="retro-btn btn-coral" onclick="simpanReset('${escapeAttr(id)}')">Reset</button></div>`);
+    showCustomModal(
+      "Reset Password",
+      "tb-amber",
+      `<div class="space-y-3">
+        <div>
+          <label class="text-xs font-bold block mb-1">Password Baru</label>
+          <input id="rp-new" type="password" class="retro-input" placeholder="Minimal 6 karakter">
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="retro-btn btn-sm" onclick="closeModal()">Batal</button>
+          <button type="button" class="retro-btn btn-sm btn-coral" onclick="simpanReset('${escapeAttr(id)}')">Reset</button>
+        </div>
+      </div>`
+    );
   }
   async function simpanReset(id) {
     const password = val("rp-new");
-    if (password.length < 6) return alert("Password minimal 6 karakter.");
+    if (password.length < 6) {
+      return showAlertModal("Periksa Isian", "Password minimal 6 karakter.", "warning");
+    }
     if (await kirim("reset_password", { id_user: id, password })) closeModal();
   }
   async function gantiPassword() {
     const lama = val("pw-lama"), baru = val("pw-baru");
-    if (!lama || baru.length < 6 || baru !== val("pw-ulang")) return showAlertModal("Periksa Isian", "Password baru minimal 6 karakter dan harus sama dengan ulangannya.", "warning");
+    if (!lama || baru.length < 6 || baru !== val("pw-ulang")) {
+      return showAlertModal("Periksa Isian", "Password baru minimal 6 karakter dan harus sama dengan ulangannya.", "warning");
+    }
     await kirim("change_password", { lama, baru });
   }
 
-  /* 6. Mode ringan */
-  const style = document.createElement("style");
-  style.textContent = ".ringan *, .ringan *::before, .ringan *::after{animation:none!important;transition:none!important;box-shadow:none!important;scroll-behavior:auto!important}";
-  document.head.appendChild(style);
+  const ringanStyle = document.createElement("style");
+  ringanStyle.textContent = ".ringan *, .ringan *::before, .ringan *::after{animation:none!important;transition:none!important;box-shadow:none!important;scroll-behavior:auto!important}";
+  document.head.appendChild(ringanStyle);
   document.documentElement.classList.toggle("ringan", storageGet("mode_ringan") !== "0");
-  function setRingan(on) { storageSet("mode_ringan", on ? "1" : "0"); document.documentElement.classList.toggle("ringan", on); }
-
-  function renderAkun() {
-    const pw = state.user.role === "admin" ? "" : win("Ganti Password", `<input id="pw-lama" type="password" class="retro-input" placeholder="Password lama"><input id="pw-baru" type="password" class="retro-input" placeholder="Password baru (min. 6)"><input id="pw-ulang" type="password" class="retro-input" placeholder="Ulangi password baru"><button class="retro-btn btn-coral" onclick="gantiPassword()">Simpan</button><div class="text-xs">Lupa password? Hubungi Admin untuk reset.</div>`);
-    return pw + win("Tampilan", `<label class="text-sm font-bold flex gap-2"><input type="checkbox" ${storageGet("mode_ringan") !== "0" ? "checked" : ""} onchange="setRingan(this.checked)"> Mode ringan (tanpa animasi & bayangan)</label>`);
+  function setRingan(on) {
+    storageSet("mode_ringan", on ? "1" : "0");
+    document.documentElement.classList.toggle("ringan", on);
   }
 
-  /* 5. Jadwal pelajaran & kegiatan */
+  function renderAkun() {
+    const pw = state.user.role === "admin" ? "" : win(
+      "Ganti Password",
+      `<div class="space-y-2.5 max-w-sm">
+        <div>
+          <label class="text-xs font-bold block mb-1">Password Lama</label>
+          <input id="pw-lama" type="password" class="retro-input" placeholder="Masukkan password lama">
+        </div>
+        <div>
+          <label class="text-xs font-bold block mb-1">Password Baru</label>
+          <input id="pw-baru" type="password" class="retro-input" placeholder="Minimal 6 karakter">
+        </div>
+        <div>
+          <label class="text-xs font-bold block mb-1">Ulangi Password Baru</label>
+          <input id="pw-ulang" type="password" class="retro-input" placeholder="Ulangi password baru">
+        </div>
+        <button type="button" class="retro-btn btn-coral" onclick="gantiPassword()">Simpan Password</button>
+        <div class="text-xs text-[#6B7075]">Lupa password? Hubungi Admin untuk reset.</div>
+      </div>`,
+      "tb-amber"
+    );
+    return pw + win(
+      "Tampilan",
+      `<label class="flex items-center gap-2 text-sm font-bold cursor-pointer">
+        <input type="checkbox" ${storageGet("mode_ringan") !== "0" ? "checked" : ""} onchange="setRingan(this.checked)">
+        Mode ringan (tanpa animasi &amp; bayangan)
+      </label>`,
+      "tb-teal"
+    );
+  }
+
+  /* 4. Jadwal pelajaran & kegiatan */
   const HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
   function toggleFullscreen() {
     const el = document.documentElement;
@@ -5823,47 +5910,85 @@ function isolatePortal() {
   }
   function renderJadwal() {
     const db = state.db, u = state.user, adm = u.role === "admin", all = db.jadwal || [];
-    const hapus = j => adm ? `<td class="whitespace-nowrap"><button class="retro-btn btn-sm btn-amber" onclick="editJadwal('${escapeAttr(j.jadwal_id)}')">Edit</button> <button class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>` : "";
+    const hapus = j => adm
+      ? `<td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm btn-amber" onclick="editJadwal('${escapeAttr(j.jadwal_id)}')">Edit</button> <button type="button" class="retro-btn btn-sm btn-danger" onclick="hapusJadwal('${escapeAttr(j.jadwal_id)}')">Hapus</button></td>`
+      : "";
     const aksi = adm ? ["Aksi"] : [];
-    const pel = all.filter(j => j.jenis === "pelajaran")
+    const pel = all
+      .filter(j => j.jenis === "pelajaran")
       .filter(j => adm || (u.role === "siswa" ? j.kelas_id === u.kelas_id : (db.mapel || []).some(m => m.mapel_id === j.mapel_id && m.guru_id === u.id_user)))
       .sort(urutJadwal)
-      .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_ke || "-")}</td><td>${j.jam_mulai ? `${E(j.jam_mulai)}–${E(j.jam_selesai)}` : "-"}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`).join("");
-    const keg = all.filter(j => j.jenis === "kegiatan").sort((a, b) => String(a.tanggal).localeCompare(b.tanggal))
-      .map(j => `<tr><td>${formatTanggalID(String(j.tanggal).slice(0, 10))}</td><td>${E(j.judul)}</td><td>${E(j.keterangan)}</td>${hapus(j)}</tr>`).join("");
-    const opt = (list, id, nm) => (list || []).map(x => `<option value="${E(x[id])}">${E(x[nm])}</option>`).join("");
-    const form = !adm ? "" : win("Tambah Jadwal Pelajaran", `<div class="grid grid-cols-2 gap-2"><select id="jd-hari" class="retro-select">${HARI.map(h => `<option>${h}</option>`).join("")}</select><select id="jd-kelas" class="retro-select">${opt(db.kelas, "kelas_id", "nama_kelas")}</select><input id="jd-jam" class="retro-input" placeholder="Jam ke, mis. 1-2"><input id="jd-mulai" type="time" class="retro-input"><input id="jd-selesai" type="time" class="retro-input"><select id="jd-mapel" class="retro-select">${opt(db.mapel, "mapel_id", "nama_mapel")}</select><button class="retro-btn btn-coral" onclick="simpanJadwal('pelajaran')">Tambah</button></div>`)
-      + win("Tambah Jadwal Kegiatan", `<input id="jk-judul" class="retro-input" placeholder="Nama kegiatan, mis. Muludan"><input id="jk-tgl" type="date" class="retro-input"><input id="jk-ket" class="retro-input" placeholder="Tempat / keterangan"><button class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button>`);
-    return win("Jadwal Pembelajaran", tabel(["Hari", "Jam Ke", "Waktu", "Kelas", "Mapel", ...aksi], pel)) + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg)) + form;
+      .map(j => `<tr><td>${E(j.hari)}</td><td>${E(j.jam_ke || "-")}</td><td class="whitespace-nowrap">${j.jam_mulai ? `${E(j.jam_mulai)}–${E(j.jam_selesai)}` : "-"}</td><td>${E(getKelasName(j.kelas_id))}</td><td>${E(getMapelName(j.mapel_id))}</td>${hapus(j)}</tr>`)
+      .join("");
+    const keg = all
+      .filter(j => j.jenis === "kegiatan")
+      .sort((a, b) => String(a.tanggal).localeCompare(b.tanggal))
+      .map(j => `<tr><td class="whitespace-nowrap">${formatTanggalID(String(j.tanggal).slice(0, 10))}</td><td>${E(j.judul)}</td><td>${E(j.keterangan)}</td>${hapus(j)}</tr>`)
+      .join("");
+    const opt = (arr, idKey, nmKey) => (arr || []).map(x => `<option value="${E(x[idKey])}">${E(x[nmKey])}</option>`).join("");
+    const form = !adm ? "" :
+      win(
+        "Tambah Jadwal Pelajaran",
+        `<div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div><label class="text-xs font-bold block mb-1">Hari</label><select id="jd-hari" class="retro-select">${HARI.map(h => `<option>${h}</option>`).join("")}</select></div>
+          <div><label class="text-xs font-bold block mb-1">Kelas</label><select id="jd-kelas" class="retro-select">${opt(db.kelas, "kelas_id", "nama_kelas")}</select></div>
+          <div><label class="text-xs font-bold block mb-1">Mata Pelajaran</label><select id="jd-mapel" class="retro-select">${opt(db.mapel, "mapel_id", "nama_mapel")}</select></div>
+          <div><label class="text-xs font-bold block mb-1">Jam Ke</label><input id="jd-jam" class="retro-input" placeholder="mis. 1-2"></div>
+          <div><label class="text-xs font-bold block mb-1">Jam Mulai</label><input id="jd-mulai" type="time" class="retro-input"></div>
+          <div><label class="text-xs font-bold block mb-1">Jam Selesai</label><input id="jd-selesai" type="time" class="retro-input"></div>
+        </div>
+        <div class="flex justify-end"><button type="button" class="retro-btn btn-coral" onclick="simpanJadwal('pelajaran')">Tambah</button></div>`,
+        "tb-amber"
+      ) +
+      win(
+        "Tambah Jadwal Kegiatan",
+        `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div><label class="text-xs font-bold block mb-1">Nama Kegiatan</label><input id="jk-judul" class="retro-input" placeholder="mis. Libur Nasional / Rapat Guru"></div>
+          <div><label class="text-xs font-bold block mb-1">Tanggal</label><input id="jk-tgl" type="date" class="retro-input"></div>
+          <div class="sm:col-span-2"><label class="text-xs font-bold block mb-1">Tempat / Keterangan</label><input id="jk-ket" class="retro-input" placeholder="Opsional"></div>
+        </div>
+        <div class="flex justify-end"><button type="button" class="retro-btn btn-coral" onclick="simpanJadwal('kegiatan')">Tambah</button></div>`,
+        "tb-teal"
+      );
+    return win("Jadwal Pembelajaran", tabel(["Hari", "Jam Ke", "Waktu", "Kelas", "Mapel", ...aksi], pel), "tb-blue")
+      + win("Jadwal Kegiatan", tabel(["Tanggal", "Kegiatan", "Keterangan", ...aksi], keg), "tb-mint")
+      + form;
   }
   function editJadwal(id) {
     const j = (state.db.jadwal || []).find(x => x.jadwal_id === id);
     if (!j) return;
-    render(); // kosongkan form dari edit sebelumnya
+    render();
     const isi = j.jenis === "pelajaran"
       ? { "jd-hari": j.hari, "jd-kelas": j.kelas_id, "jd-mapel": j.mapel_id, "jd-jam": j.jam_ke, "jd-mulai": j.jam_mulai, "jd-selesai": j.jam_selesai }
       : { "jk-judul": j.judul, "jk-tgl": String(j.tanggal).slice(0, 10), "jk-ket": j.keterangan };
     Object.entries(isi).forEach(([k, v]) => {
       const el = document.getElementById(k);
-      el.value = el.type === "time" && v ? String(v).padStart(5, "0") : v || "";
+      if (el) el.value = el.type === "time" && v ? String(v).padStart(5, "0") : v || "";
     });
     const tombol = document.querySelector(`[onclick="simpanJadwal('${j.jenis}')"]`);
-    tombol.textContent = "Simpan Perubahan";
-    tombol.dataset.edit = id;
-    tombol.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (tombol) {
+      tombol.textContent = "Simpan Perubahan";
+      tombol.dataset.edit = id;
+      tombol.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   }
   function simpanJadwal(jenis) {
     const p = jenis === "pelajaran"
       ? { jenis, hari: val("jd-hari"), kelas_id: val("jd-kelas"), mapel_id: val("jd-mapel"), jam_ke: val("jd-jam"), jam_mulai: val("jd-mulai"), jam_selesai: val("jd-selesai") }
       : { jenis, judul: val("jk-judul"), tanggal: val("jk-tgl"), keterangan: val("jk-ket") };
-    if (jenis === "pelajaran" ? !(p.kelas_id && p.mapel_id && p.jam_ke && (!p.jam_mulai && !p.jam_selesai || p.jam_selesai > p.jam_mulai)) : !(p.judul && p.tanggal)) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
+    const valid = jenis === "pelajaran"
+      ? (p.kelas_id && p.mapel_id && p.jam_ke && ((!p.jam_mulai && !p.jam_selesai) || p.jam_selesai > p.jam_mulai))
+      : (p.judul && p.tanggal);
+    if (!valid) return showAlertModal("Belum Lengkap", "Lengkapi isian jadwal dengan benar.", "warning");
     const edit = document.querySelector(`[onclick="simpanJadwal('${jenis}')"]`)?.dataset.edit;
     if (edit) p.jadwal_id = edit;
     kirim("save_jadwal", p);
   }
-  function hapusJadwal(id) { showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus"); }
+  function hapusJadwal(id) {
+    showConfirmModal("Hapus Jadwal", "Hapus jadwal ini?", () => kirim("delete_jadwal", { jadwal_id: id }), "Hapus");
+  }
 
-  /* 4. Absensi siswa dengan GPS (koordinat = sekolah) */
+  /* 5. Absensi siswa dengan GPS */
   submitAbsenHarianSiswa = async function (e) {
     e.preventDefault();
     const status = val("ah-status") || "Hadir", keterangan = val("ah-ket");
@@ -5880,26 +6005,15 @@ function isolatePortal() {
         hideLoading();
         if (c.accuracy > 30) return showAlertModal("GPS Kurang Akurat", `Akurasi ±${Math.round(c.accuracy)} m. Pindah ke area terbuka lalu coba lagi.`, "warning");
         if (jarak > rad) return showAlertModal("Di Luar Area", `Jarak Anda ${Math.round(jarak)} m, batas ${rad} m.`, "warning");
-      } catch (err) { hideLoading(); return showAlertModal("Lokasi Diperlukan", "Aktifkan GPS dan izinkan akses lokasi.", "warning"); }
+      } catch (_) {
+        hideLoading();
+        return showAlertModal("Lokasi Diperlukan", "Aktifkan GPS dan izinkan akses lokasi.", "warning");
+      }
     }
     kirim("save_absensi_harian", p);
   };
 
-  /* Simulasi mode Preview */
-  const apiLama = handlePreviewAPI;
-  handlePreviewAPI = function (action, p) {
-    const db = loadPreviewDB(), ok = m => { savePreviewDB(db); return { ok: true, message: m }; };
-    db.jadwal = db.jadwal || [];
-    if (action === "delete_absensi") { const [t, k] = p.jenis === "guru" ? ["absensi_guru", "absen_guru_id"] : ["absensi_harian", "harian_id"]; db[t] = db[t].filter(a => a[k] !== p.id); return ok("Absensi dihapus."); }
-    if (action === "import_users") { const ada = new Set(db.users.map(u => u.username.toLowerCase())); let n = 0; p.rows.forEach(r => { const k = r.username.toLowerCase(); if (ada.has(k)) return; ada.add(k); db.users.push({ ...r, id_user: uid("USR"), status: "aktif" }); n++; }); return ok(`${n} akun ditambahkan, ${p.rows.length - n} username dobel dilewati.`); }
-    if (action === "reset_password" || action === "change_password") { const u = db.users.find(x => x.id_user === (p.id_user || state.user.id_user)); if (action === "change_password" && u.password !== p.lama) return { ok: false, message: "Password lama salah." }; u.password = p.password || p.baru; return ok("Password diperbarui."); }
-    if (action === "save_jadwal") { const lama = db.jadwal.find(j => j.jadwal_id === p.jadwal_id); if (lama) Object.assign(lama, p); else db.jadwal.push({ ...p, jadwal_id: uid("JD") }); return ok("Jadwal disimpan."); }
-    if (action === "delete_jadwal") { db.jadwal = db.jadwal.filter(j => j.jadwal_id !== p.jadwal_id); return ok("Jadwal dihapus."); }
-    if (action === "delete_absensi_mapel") { db.absensi_mapel = db.absensi_mapel.filter(a => !p.ids.includes(a.absensi_id)); return ok("Absen mapel dihapus."); }
-    return apiLama(action, p);
-  };
-  </script>
-  <script>
+  /* 6. Perhitungan hari efektif & progres guru (tanpa SMP) */
   const list = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
   const tgl10 = t => String(t || "").slice(0, 10);
   const namaHari = t => ["Minggu", ...HARI][new Date(tgl10(t) + "T00:00:00").getDay()];
@@ -5907,12 +6021,9 @@ function isolatePortal() {
     u.kelas_jauh !== "ya" ||
     tgl10(u.hadir_tanggal) === tgl10(t) ||
     list(u.hari_hadir).includes(namaHari(t));
-  const hanyaSMP = u =>
-    !!u && u.role === "guru" && !list(u.hari_sma).length && !!list(u.hari_smp).length;
   const waliKelas = () =>
     (state.db?.kelas || []).filter(k => k.wali_guru_id === state.user?.id_user);
 
-  // Hari efektif sebulan; libur = jadwal kegiatan yang judulnya diawali "Libur"
   function tanggalEfektif(bln) {
     const [y, m] = bln.split("-").map(Number);
     const libur = (state.db.jadwal || [])
@@ -5925,7 +6036,7 @@ function isolatePortal() {
   }
 
   function hariKerjaGuru(g) {
-    const h = [...new Set([...list(g?.hari_sma), ...list(g?.hari_smp)])];
+    const h = list(g?.hari_sma);
     return h.length ? h : HARI.slice(0, Number(g?.hari_kerja_minggu) || 5);
   }
 
@@ -5959,12 +6070,11 @@ function isolatePortal() {
     });
     const pasang = pasanganMapel(mapel);
     const ada = pasang.filter(p =>
-      (db.modul_ajar || []).some(
-        x =>
-          x.guru_id === id &&
-          x.mapel_id === p.mapel_id &&
-          x.kelas_id === p.kelas_id &&
-          x.semester === db.settings?.semester_aktif
+      (db.modul_ajar || []).some(x =>
+        x.guru_id === id &&
+        x.mapel_id === p.mapel_id &&
+        x.kelas_id === p.kelas_id &&
+        x.semester === db.settings?.semester_aktif
       )
     ).length;
     const isi = (i, n, d, sat) =>
@@ -5978,25 +6088,13 @@ function isolatePortal() {
     const bulanIni = x => x.guru_id === id && String(x.tanggal).startsWith(bln);
     isi(0, hadir, t.targetAbsen, "hr");
     isi(1, (db.jurnal_guru || []).filter(bulanIni).length, sesi, "sesi");
-    isi(
-      2,
-      new Set(
-        (db.absensi_mapel || [])
-          .filter(bulanIni)
-          .map(a => `${tgl10(a.tanggal)}|${a.kelas_id}|${a.mapel_id}`)
-      ).size,
-      sesi,
-      "sesi"
-    );
+    isi(2, new Set((db.absensi_mapel || []).filter(bulanIni).map(a => `${tgl10(a.tanggal)}|${a.kelas_id}|${a.mapel_id}`)).size, sesi, "sesi");
     isi(4, ada, pasang.length, "kelas");
-    r.total = Math.min(
-      100,
-      Math.round(r.parts.reduce((s, p) => s + (p.pct * parseFloat(p.weight)) / 100, 0))
-    );
+    r.total = Math.min(100, Math.round(r.parts.reduce((s, p) => s + (p.pct * parseFloat(p.weight)) / 100, 0)));
     return Object.assign(r, t);
   };
 
-  // Kelola siswa (admin & wali kelas), bisa pilih banyak
+  /* 7. Kelola siswa (admin & wali kelas) */
   const dipilih = () => [...document.querySelectorAll(".pilih-siswa:checked")].map(c => c.value);
   function aksiSiswa(action, extra) {
     const ids = dipilih();
@@ -6008,23 +6106,33 @@ function isolatePortal() {
     aksiSiswa("set_jauh", { kelas_jauh: on ? "ya" : "", hari_hadir: on ? hari : "" });
   }
   const cek = (cls, on = []) =>
-    HARI.map(
-      h =>
-        `<label class="text-xs font-bold mr-2"><input type="checkbox" class="${cls}" value="${h}" ${on.includes(h) ? "checked" : ""}> ${h}</label>`
+    HARI.map(h =>
+      `<label class="flex items-center gap-1.5 px-2.5 py-1 bg-[#F4EFE6] border border-[#1E1F23] rounded text-xs font-bold cursor-pointer"><input type="checkbox" class="${cls}" value="${h}" ${on.includes(h) ? "checked" : ""}> ${h}</label>`
     ).join("");
 
   function panelSiswa(kelasId) {
     const rows = (state.db.users || [])
       .filter(u => u.role === "siswa" && (!kelasId || u.kelas_id === kelasId))
-      .map(
-        u =>
-          `<tr><td><input type="checkbox" class="pilih-siswa" value="${E(u.id_user)}"></td><td>${E(u.nama_lengkap)}</td><td>${E(getKelasName(u.kelas_id))}</td><td>${statusBadge(u.status || "aktif")}</td><td>${u.kelas_jauh === "ya" ? "Kelas Jauh: " + E(u.hari_hadir || "tidak tetap") : "-"}</td></tr>`
+      .map(u =>
+        `<tr><td class="w-10 text-center"><input type="checkbox" class="pilih-siswa" value="${E(u.id_user)}"></td><td>${E(u.nama_lengkap)}</td><td>${E(getKelasName(u.kelas_id))}</td><td>${statusBadge(u.status || "aktif")}</td><td>${u.kelas_jauh === "ya" ? "Kelas Jauh: " + E(u.hari_hadir || "tidak tetap") : "-"}</td></tr>`
       )
       .join("");
-    const btn = (t, f) => `<button type="button" class="retro-btn btn-sm" onclick="${f}">${t}</button>`;
+    const btn = (t, f, cls = "bg-white") => `<button type="button" class="retro-btn btn-sm ${cls}" onclick="${f}">${t}</button>`;
     return win(
       "Aktif / Nonaktif & Kelas Jauh",
-      `<div class="flex flex-wrap gap-2">${btn("Aktifkan", "aksiSiswa('set_status',{status:'aktif'})")}${btn("Nonaktifkan", "aksiSiswa('set_status',{status:'nonaktif'})")}${btn("Jadikan Kelas Jauh", "aturJauh(true)")}${btn("Reguler", "aturJauh(false)")}${btn("Hadir Hari Ini", "aksiSiswa('hadir_hari_ini')")}</div><div>Hari hadir kelas jauh: ${cek("hari-jauh")}</div>${tabel([`<input type="checkbox" aria-label="Pilih semua" onchange="document.querySelectorAll('.pilih-siswa').forEach(c=>c.checked=this.checked)">`, "Nama", "Kelas", "Status", "Keterangan"], rows)}`
+      `<div class="flex flex-wrap gap-2">
+        ${btn("Aktifkan", "aksiSiswa('set_status',{status:'aktif'})", "btn-mint")}
+        ${btn("Nonaktifkan", "aksiSiswa('set_status',{status:'nonaktif'})", "btn-danger")}
+        ${btn("Jadikan Kelas Jauh", "aturJauh(true)", "btn-amber")}
+        ${btn("Reguler", "aturJauh(false)", "bg-white")}
+        ${btn("Hadir Hari Ini", "aksiSiswa('hadir_hari_ini')", "btn-teal")}
+      </div>
+      <div class="bg-[#FAF7F1] border border-[#1E1F23] rounded p-2.5 space-y-2">
+        <div class="text-xs font-bold">Hari hadir kelas jauh:</div>
+        <div class="flex flex-wrap gap-1.5">${cek("hari-jauh")}</div>
+      </div>
+      ${tabel([`<input type="checkbox" aria-label="Pilih semua" onchange="document.querySelectorAll('.pilih-siswa').forEach(c=>c.checked=this.checked)">`, "Nama", "Kelas", "Status", "Keterangan"], rows)}`,
+      "tb-teal"
     );
   }
 
@@ -6037,97 +6145,82 @@ function isolatePortal() {
     const tgl = state.waliTgl || todayISO();
     const bln = state.waliBln || currentMonthISO();
     const siswa = (db.users || []).filter(u => u.role === "siswa" && u.kelas_id === k.kelas_id);
-    const absen = siswa
-      .map(s => {
-        const a = (db.absensi_harian || []).filter(
-          x => x.siswa_id === s.id_user && String(x.tanggal).startsWith(bulanan ? bln : tgl)
-        );
-        const n = st => a.filter(x => x.status === st).length;
-        return `<tr><td>${E(s.nama_lengkap)}</td>${bulanan ? `<td>${n("Hadir")}</td><td>${n("Izin")}</td><td>${n("Sakit")}</td>` : `<td>${a[0] ? statusBadge(a[0].status) : "Belum absen"}</td>`}</tr>`;
-      })
-      .join("");
+    const absen = siswa.map(s => {
+      const a = (db.absensi_harian || []).filter(x => x.siswa_id === s.id_user && String(x.tanggal).startsWith(bulanan ? bln : tgl));
+      const n = st => a.filter(x => x.status === st).length;
+      return `<tr><td>${E(s.nama_lengkap)}</td>${bulanan ? `<td>${n("Hadir")}</td><td>${n("Izin")}</td><td>${n("Sakit")}</td>` : `<td>${a[0] ? statusBadge(a[0].status) : "Belum absen"}</td>`}</tr>`;
+    }).join("");
     const nilai = (db.nilai_siswa || []).filter(
-      n =>
-        n.semester === db.settings?.semester_aktif &&
-        n.tahun_ajaran === db.settings?.tahun_ajaran &&
-        siswa.some(s => s.id_user === n.siswa_id)
+      n => n.semester === db.settings?.semester_aktif && n.tahun_ajaran === db.settings?.tahun_ajaran && siswa.some(s => s.id_user === n.siswa_id)
     );
     const mapel = (db.mapel || []).filter(m => kelasMapel(m).includes(k.kelas_id));
-    const baris = siswa
-      .map(
-        s =>
-          `<tr><td>${E(s.nama_lengkap)}</td>${mapel
-            .map(
-              m =>
-                `<td>${E(nilai.find(n => n.siswa_id === s.id_user && n.mapel_id === m.mapel_id)?.nilai_akhir ?? "-")}</td>`
-            )
-            .join("")}</tr>`
+    const baris = siswa.map(s =>
+      `<tr><td>${E(s.nama_lengkap)}</td>${mapel.map(m => `<td>${E(nilai.find(n => n.siswa_id === s.id_user && n.mapel_id === m.mapel_id)?.nilai_akhir ?? "-")}</td>`).join("")}</tr>`
+    ).join("");
+    return `<div class="max-w-xs"><label class="text-xs font-bold block mb-1 text-white">Pilih Kelas Binaan</label><select class="retro-select" onchange="state.waliId=this.value;render()">${kelas.map(x => `<option value="${E(x.kelas_id)}" ${x === k ? "selected" : ""}>${E(x.nama_kelas)}</option>`).join("")}</select></div>`
+      + win(
+        "Rekap Absensi — " + E(k.nama_kelas),
+        `<div class="flex flex-col sm:flex-row gap-2">
+          <select class="retro-select w-full sm:w-auto text-xs" onchange="state.waliMode=this.value;render()">
+            <option value="hari" ${!bulanan ? "selected" : ""}>Harian</option>
+            <option value="bulan" ${bulanan ? "selected" : ""}>Bulanan</option>
+          </select>
+          <input class="retro-input w-full sm:w-auto text-xs" type="${bulanan ? "month" : "date"}" value="${bulanan ? bln : tgl}" onchange="state.${bulanan ? "waliBln" : "waliTgl"}=this.value;render()">
+        </div>${tabel(bulanan ? ["Nama", "Hadir", "Izin", "Sakit"] : ["Nama", "Status"], absen)}`,
+        "tb-blue"
       )
-      .join("");
-    return (
-      `<select class="retro-select" onchange="state.waliId=this.value;render()">${kelas.map(x => `<option value="${E(x.kelas_id)}" ${x === k ? "selected" : ""}>${E(x.nama_kelas)}</option>`).join("")}</select>` +
-      win(
-        "Rekap Absensi",
-        `<div class="flex gap-2"><select class="retro-select" onchange="state.waliMode=this.value;render()"><option value="hari">Harian</option><option value="bulan" ${bulanan ? "selected" : ""}>Bulanan</option></select><input class="retro-input" type="${bulanan ? "month" : "date"}" value="${bulanan ? bln : tgl}" onchange="state.${bulanan ? "waliBln" : "waliTgl"}=this.value;render()"></div>${tabel(bulanan ? ["Nama", "Hadir", "Izin", "Sakit"] : ["Nama", "Status"], absen)}`
-      ) +
-      win(
-        "Rekap Nilai Akhir Semua Mapel",
-        tabel(["Nama", ...mapel.map(m => E(m.nama_mapel))], baris)
-      ) +
-      panelSiswa(k.kelas_id)
-    );
+      + win("Rekap Nilai Akhir Semua Mapel", tabel(["Nama", ...mapel.map(m => E(m.nama_mapel))], baris), "tb-amber")
+      + panelSiswa(k.kelas_id);
   }
 
-  // Hari mengajar SMA / SMP dan rekap per unit
+  /* 8. Hari mengajar guru (tanpa SMP) */
   function aturHari(id) {
     const g = (state.db.users || []).find(u => u.id_user === id);
     if (!g) return;
     showCustomModal(
-      "Hari Mengajar - " + g.nama_lengkap,
+      "Hari Mengajar — " + g.nama_lengkap,
       "tb-teal",
-      `<div class="space-y-3"><div><b class="text-xs">SMA</b><br>${cek("h-sma", list(g.hari_sma))}</div><div><b class="text-xs">SMP</b><br>${cek("h-smp", list(g.hari_smp))}</div><button class="retro-btn btn-coral" onclick="simpanHari('${escapeAttr(id)}')">Simpan</button></div>`
+      `<div class="space-y-3">
+        <div>
+          <div class="text-xs font-bold mb-1">Pilih Hari Mengajar</div>
+          <div class="flex flex-wrap gap-1.5">${cek("h-sma", list(g.hari_sma))}</div>
+        </div>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="retro-btn btn-sm" onclick="closeModal()">Batal</button>
+          <button type="button" class="retro-btn btn-sm btn-coral" onclick="simpanHari('${escapeAttr(id)}')">Simpan</button>
+        </div>
+      </div>`
     );
   }
   async function simpanHari(id) {
-    const ambil = c => [...document.querySelectorAll("." + c + ":checked")].map(x => x.value).join(",");
-    if (await kirim("set_hari", { id_user: id, hari_sma: ambil("h-sma"), hari_smp: ambil("h-smp") }))
-      closeModal();
+    const hari_sma = [...document.querySelectorAll(".h-sma:checked")].map(x => x.value).join(",");
+    if (await kirim("set_hari", { id_user: id, hari_sma, hari_smp: "" })) closeModal();
   }
   function panelUnit() {
     const bln = state.adminAbsenBulan || currentMonthISO();
     const rows = (state.db.users || [])
       .filter(u => u.role === "guru")
       .map(g => {
-        const a = (state.db.absensi_guru || []).filter(
-          x => x.guru_id === g.id_user && x.status === "Hadir" && String(x.tanggal).startsWith(bln)
-        );
-        const di = f => a.filter(x => list(g[f]).includes(namaHari(x.tanggal))).length;
-        return `<tr><td>${E(g.nama_lengkap)}</td><td>${a.length}/${getGuruTargetInfo(g, bln).targetAbsen}</td><td>${list(g.hari_sma).length ? di("hari_sma") : "-"}</td><td>${list(g.hari_smp).length ? di("hari_smp") : "-"}</td><td><button class="retro-btn btn-sm" onclick="aturHari('${escapeAttr(g.id_user)}')">Atur Hari</button></td></tr>`;
+        const a = (state.db.absensi_guru || []).filter(x => x.guru_id === g.id_user && x.status === "Hadir" && String(x.tanggal).startsWith(bln));
+        const jadwal = list(g.hari_sma).length ? list(g.hari_sma).join(", ") : `${Number(g.hari_kerja_minggu) || 5} hr/minggu`;
+        return `<tr><td>${E(g.nama_lengkap)}</td><td>${a.length}/${getGuruTargetInfo(g, bln).targetAbsen}</td><td>${E(jadwal)}</td><td class="whitespace-nowrap"><button type="button" class="retro-btn btn-sm" onclick="aturHari('${escapeAttr(g.id_user)}')">Atur Hari</button></td></tr>`;
       })
       .join("");
     return win(
-      "Hari Mengajar & Rekap SMA / SMP " + bln,
-      tabel(["Guru", "Hadir/Target", "SMA", "SMP", "Aksi"], rows)
+      "Hari Mengajar & Rekap Kehadiran " + bln,
+      tabel(["Guru", "Hadir/Target", "Hari Mengajar", "Aksi"], rows),
+      "tb-teal"
     );
   }
 
+  /* 9. Menu & tampilan aktif (tanpa filter SMP) */
   const menuLama = getMenusForRole;
   getMenusForRole = function (role) {
-    let m = menuLama(role);
-    if (role !== "guru") return m;
-    if (hanyaSMP(state.user))
-      return m.filter(x => ["home", "absensi_guru", "modul", "sk_saya", "jadwal", "akun"].includes(x.id));
-    if (waliKelas().length)
+    const m = menuLama(role);
+    if (role === "guru" && waliKelas().length && !m.some(x => x.id === "wali")) {
       m.splice(1, 0, { id: "wali", label: "Wali Kelas", icon: "users", tb: "tb-teal" });
-    return m;
-  };
-
-  const mobileMenuLama = getMobilePrimaryMenuIds;
-  getMobilePrimaryMenuIds = function (role) {
-    if (role === "guru" && hanyaSMP(state.user)) {
-      return ["home", "absensi_guru", "modul", "sk_saya"];
     }
-    return mobileMenuLama(role);
+    return m;
   };
 
   const viewLama = renderActiveView;
@@ -6135,41 +6228,29 @@ function isolatePortal() {
     if (!state.db) return viewLama();
     const m = state.activeMenu;
     const role = state.user?.role;
-    if (hanyaSMP(state.user) && !getMenusForRole(role).some(x => x.id === m && x.id !== "home"))
-      return (
-        win("Beranda Guru SMP", "Menu tersedia: Absen Guru, Modul Ajar, SK & Tugas.") +
-        renderPengumumanWindow(state.db.pengumuman)
-      );
-    if (role === "guru" && m === "wali") return renderWali();
-    if (role === "admin" && m === "users") return viewLama() + panelSiswa(state.adminUserKelas);
-    if (role === "admin" && m === "admin_absen_guru") return viewLama() + panelUnit();
-    return viewLama();
+    let html = "";
+    if (role === "guru" && m === "wali") html = renderWali();
+    else if (role === "admin" && m === "users") html = viewLama() + panelSiswa(state.adminUserKelas);
+    else if (role === "admin" && m === "admin_absen_guru") html = viewLama() + panelUnit();
+    else html = viewLama();
+    return html
+      .replace(/<span class="retro-badge [^"]*">\s*Target Pertemuan:[\s\S]*?<\/span>/g, "")
+      .replace(/ • Pert \d+(\/mpl)?/g, "");
   };
 
-  // Absen mapel hanya menampilkan siswa yang hadir pada tanggal itu
-  const saring = fn =>
-    function (...a) {
-      const semua = state.db.users;
-      const tgl = state.absenMapelTanggal || todayISO();
-      state.db.users = semua.filter(u => u.role !== "siswa" || hadirPada(u, tgl));
-      try {
-        return fn.apply(this, a);
-      } finally {
-        state.db.users = semua;
-      }
-    };
+  /* 10. Filter kelas jauh pada absen mapel */
+  const saring = fn => function (...a) {
+    const semua = state.db.users;
+    const tgl = state.absenMapelTanggal || todayISO();
+    state.db.users = semua.filter(u => u.role !== "siswa" || hadirPada(u, tgl));
+    try { return fn.apply(this, a); }
+    finally { state.db.users = semua; }
+  };
   renderGuruAbsensiMapel = saring(renderGuruAbsensiMapel);
   markAllAbsenMapelHadir = saring(markAllAbsenMapelHadir);
   saveAbsenMapelBatch = saring(saveAbsenMapelBatch);
 
-  // Hilangkan tulisan target pertemuan
-  const viewFitur = renderActiveView;
-  renderActiveView = () =>
-    viewFitur()
-      .replace(/<span class="retro-badge [^"]*">\s*Target Pertemuan:[\s\S]*?<\/span>/g, "")
-      .replace(/ • Pert \d+(\/mpl)?/g, "");
-
-  // Modul: bisa pilih beberapa kelas
+  /* 11. Modul multi-kelas & monitoring admin */
   const modalModulLama = openModulModal;
   openModulModal = function () {
     modalModulLama();
@@ -6179,16 +6260,14 @@ function isolatePortal() {
     el.required = true;
     el.size = Math.min(6, Math.max(3, el.options.length));
     el.selectedIndex = -1;
-    el.previousElementSibling.textContent = "Kelas (bisa pilih beberapa)";
+    if (el.previousElementSibling) el.previousElementSibling.textContent = "Kelas (bisa pilih beberapa)";
   };
   submitModulForm = async function (e) {
     e.preventDefault();
     const kelas_ids = [...document.getElementById("md-kelas").selectedOptions].map(o => o.value);
-    if (!kelas_ids.length)
-      return showAlertModal("Belum Dipilih", "Pilih minimal satu kelas.", "warning");
+    if (!kelas_ids.length) return showAlertModal("Belum Dipilih", "Pilih minimal satu kelas.", "warning");
     const file = document.getElementById("md-file").files[0];
-    if (file && file.size > 5 * 1024 * 1024)
-      return showAlertModal("Ukuran Terlalu Besar", "Maksimal 5 MB.", "warning");
+    if (file && file.size > 5 * 1024 * 1024) return showAlertModal("Ukuran Terlalu Besar", "Maksimal 5 MB.", "warning");
     const p = {
       guru_id: state.user.id_user,
       judul: val("md-judul"),
@@ -6204,7 +6283,6 @@ function isolatePortal() {
     if (await kirim("save_modul", p)) closeModal();
   };
 
-  // Monitoring admin: filter modul per kelas
   const monLama = renderAdminMonitoring;
   renderAdminMonitoring = function () {
     const html = monLama();
@@ -6212,17 +6290,142 @@ function isolatePortal() {
     const k = state.monModulKelas || "";
     const rows = (state.db.modul_ajar || [])
       .filter(m => !k || m.kelas_id === k)
-      .map(
-        m =>
-          `<tr><td>${E(getKelasName(m.kelas_id))}</td><td>${E(getUserName(m.guru_id))}</td><td>${E(m.judul)}</td><td>${E(getMapelName(m.mapel_id))}</td><td>${isSafeHttpUrl(m.file_url) ? `<a class="underline" target="_blank" rel="noopener" href="${E(m.file_url)}">Buka</a>` : "-"}</td></tr>`
+      .map(m =>
+        `<tr><td>${E(getKelasName(m.kelas_id))}</td><td>${E(getUserName(m.guru_id))}</td><td>${E(m.judul)}</td><td>${E(getMapelName(m.mapel_id))}</td><td>${isSafeHttpUrl(m.file_url) ? `<a class="underline" target="_blank" rel="noopener" href="${E(m.file_url)}">Buka</a>` : "-"}</td></tr>`
       )
       .join("");
-    const pilih = `<select class="retro-select text-xs mb-2" onchange="state.monModulKelas=this.value;render()"><option value="">Semua Kelas</option>${(state.db.kelas || []).map(x => `<option value="${E(x.kelas_id)}" ${k === x.kelas_id ? "selected" : ""}>${E(x.nama_kelas)}</option>`).join("")}</select>`;
+    const pilih = `<div class="flex flex-wrap items-center gap-2 mb-2 max-w-xs"><select class="retro-select text-xs w-full sm:w-auto" onchange="state.monModulKelas=this.value;render()"><option value="">Semua Kelas</option>${(state.db.kelas || []).map(x => `<option value="${E(x.kelas_id)}" ${k === x.kelas_id ? "selected" : ""}>${E(x.nama_kelas)}</option>`).join("")}</select></div>`;
     const box = document.createElement("div");
     box.innerHTML = html;
     const wrap = box.querySelector(".retro-table-wrap");
     if (wrap) wrap.outerHTML = pilih + tabel(["Kelas", "Guru", "Judul", "Mapel", "File"], rows);
     return box.innerHTML;
+  };
+
+  /* 12. Jaga fokus & kursor input pencarian saat render ulang */
+  const renderAsli = render;
+  render = function () {
+    const shell = document.getElementById("app-shell");
+    const active = document.activeElement;
+    const isInput = active && shell && shell.contains(active) && (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
+    const focusId = isInput ? active.id : "";
+    const focusPh = isInput && !focusId ? (active.getAttribute("placeholder") || "") : "";
+    const selStart = isInput && typeof active.selectionStart === "number" ? active.selectionStart : null;
+    const selEnd = isInput && typeof active.selectionEnd === "number" ? active.selectionEnd : null;
+
+    renderAsli();
+
+    const shellAfter = document.getElementById("app-shell");
+    if (!shellAfter || (!focusId && !focusPh)) return;
+    const el = focusId
+      ? document.getElementById(focusId)
+      : shellAfter.querySelector(`input[placeholder="${focusPh.replace(/"/g, '\\"')}"]`);
+    if (el && typeof el.focus === "function") {
+      el.focus();
+      if (selStart !== null && el.setSelectionRange && !["date", "month", "time", "checkbox", "radio", "file"].includes(el.type)) {
+        try { el.setSelectionRange(selStart, selEnd); } catch (_) {}
+      }
+    }
+  };
+
+  /* 13. Simulasi lengkap mode Preview */
+  const apiLama = handlePreviewAPI;
+  handlePreviewAPI = function (action, p) {
+    const db = loadPreviewDB();
+    const ok = m => { savePreviewDB(db); return { ok: true, message: m }; };
+    db.jadwal = db.jadwal || [];
+    db.modul_ajar = db.modul_ajar || [];
+
+    if (action === "delete_absensi") {
+      const [t, k] = p.jenis === "guru" ? ["absensi_guru", "absen_guru_id"] : ["absensi_harian", "harian_id"];
+      db[t] = (db[t] || []).filter(a => a[k] !== p.id);
+      return ok("Absensi dihapus.");
+    }
+    if (action === "import_users") {
+      const ada = new Set((db.users || []).map(u => u.username.toLowerCase()));
+      let n = 0;
+      p.rows.forEach(r => {
+        const k = r.username.toLowerCase();
+        if (ada.has(k)) return;
+        ada.add(k);
+        db.users.push({ ...r, id_user: uid("USR"), status: "aktif" });
+        n++;
+      });
+      return ok(`${n} akun ditambahkan, ${p.rows.length - n} username dobel dilewati.`);
+    }
+    if (action === "reset_password" || action === "change_password") {
+      const u = (db.users || []).find(x => x.id_user === (p.id_user || state.user.id_user));
+      if (!u) return { ok: false, message: "Akun tidak ditemukan." };
+      if (action === "change_password" && u.password !== p.lama) return { ok: false, message: "Password lama salah." };
+      u.password = p.password || p.baru;
+      return ok("Password diperbarui.");
+    }
+    if (action === "save_jadwal") {
+      const lama = db.jadwal.find(j => j.jadwal_id === p.jadwal_id);
+      if (lama) Object.assign(lama, p);
+      else db.jadwal.push({ ...p, jadwal_id: uid("JD") });
+      return ok("Jadwal disimpan.");
+    }
+    if (action === "delete_jadwal") {
+      db.jadwal = db.jadwal.filter(j => j.jadwal_id !== p.jadwal_id);
+      return ok("Jadwal dihapus.");
+    }
+    if (action === "delete_absensi_mapel") {
+      db.absensi_mapel = (db.absensi_mapel || []).filter(a => !p.ids.includes(a.absensi_id));
+      return ok("Absen mapel dihapus.");
+    }
+    if (action === "save_modul") {
+      const kelasList = Array.isArray(p.kelas_ids) && p.kelas_ids.length
+        ? p.kelas_ids
+        : (p.kelas_id ? [p.kelas_id] : [""]);
+      const tgl = todayISO();
+      kelasList.forEach(kid => {
+        db.modul_ajar.unshift({
+          modul_id: uid("MOD"),
+          guru_id: p.guru_id || state.user?.id_user,
+          kelas_id: kid,
+          mapel_id: p.mapel_id,
+          judul: p.judul,
+          semester: p.semester,
+          kategori: p.kategori,
+          nama_file: p.nama_file || p.judul,
+          file_url: p.link_manual || "",
+          catatan: p.catatan || "",
+          created_at: tgl
+        });
+      });
+      return ok(`Modul Ajar / RPP berhasil disimpan (${kelasList.length} kelas).`);
+    }
+    if (action === "set_status") {
+      const ids = Array.isArray(p.ids) ? p.ids : [];
+      (db.users || []).forEach(u => { if (ids.includes(u.id_user)) u.status = p.status; });
+      return ok(`Status ${ids.length} siswa diperbarui.`);
+    }
+    if (action === "set_jauh") {
+      const ids = Array.isArray(p.ids) ? p.ids : [];
+      (db.users || []).forEach(u => {
+        if (ids.includes(u.id_user)) {
+          u.kelas_jauh = p.kelas_jauh || "";
+          u.hari_hadir = p.hari_hadir || "";
+        }
+      });
+      return ok(`Pengaturan kelas jauh ${ids.length} siswa diperbarui.`);
+    }
+    if (action === "hadir_hari_ini") {
+      const ids = Array.isArray(p.ids) ? p.ids : [];
+      const tgl = todayISO();
+      (db.users || []).forEach(u => { if (ids.includes(u.id_user)) u.hadir_tanggal = tgl; });
+      return ok(`${ids.length} siswa ditandai hadir hari ini.`);
+    }
+    if (action === "set_hari") {
+      const u = (db.users || []).find(x => x.id_user === p.id_user);
+      if (!u) return { ok: false, message: "Akun guru tidak ditemukan." };
+      u.hari_sma = p.hari_sma || "";
+      u.hari_smp = "";
+      return ok("Hari mengajar berhasil diperbarui.");
+    }
+
+    return apiLama(action, p);
   };
   </script>
 </body>
